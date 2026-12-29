@@ -1,6 +1,6 @@
 package com.example.paiseledger.data.local
 
-import androidx.room.migration.MigrationTestHelper
+import androidx.room.testing.MigrationTestHelper
 import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
@@ -71,7 +71,7 @@ class AppDatabaseMigrationTest {
         )
         try {
             migrated.query("SELECT amountPaise, currency, description, note FROM transactions").use { cursor ->
-                assertEquals(1, cursor.count)
+                assertEquals(1, cursor.getCount())
                 assertEquals(true, cursor.moveToFirst())
                 assertEquals(123_456_789L, cursor.getLong(0))
                 assertEquals("INR", cursor.getString(1))
