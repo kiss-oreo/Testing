@@ -1,10 +1,14 @@
 package com.example.paiseledger.data.local
 
-import androidx.room.testing.MigrationTestHelper
-import androidx.test.platform.app.InstrumentationRegistry
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
 import java.time.LocalDate
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Rule
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,18 +21,56 @@ class AppDatabaseMigrationTest {
         const val TEST_DATABASE = "migration-test.db"
     }
 
-    @get:Rule
-    val helper = MigrationTestHelper(
-        InstrumentationRegistry.getInstrumentation(),
-        AppDatabase::class.java.canonicalName
-    )
-
     @Test
-    fun `migration one to two preserves transactions and adds ledger tables`() {
-        val occurredOn = LocalDate.of(2026, 1, 15).toEpochDay()
-        val versionOne = helper.createDatabase(TEST_DATABASE, 1)
+    fun `Room migration one to two preserves transactions and adds ledger tables`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.deleteDatabase(TEST_DATABASE)
+        val occurredOn = LocalDate.of(2026, 1, 15)
+
         try {
-            versionOne.execSQL(
+            createVersionOneDatabase(context, occurredOn)
+
+            // Opening the real Room database makes Room detect v1, run MIGRATION_1_2,
+            // and validate the resulting v2 schema. No destructive fallback is used.
+            val database = Room.databaseBuilder(
+                context,
+                AppDatabase::class.java,
+                TEST_DATABASE
+            )
+                .addMigrations(AppDatabase.MIGRATION_1_2)
+                .build()
+            try {
+                val transaction = runBlocking { database.transactionDao().findById(1L) }
+                assertNotNull(transaction)
+                assertEquals(123_456_789L, transaction!!.amountPaise)
+                assertEquals("INR", transaction.currency)
+                assertEquals("Fake test purchase", transaction.description)
+                assertEquals("Fake test note", transaction.note)
+                assertEquals(occurredOn, transaction.occurredOn)
+
+                val categories = runBlocking { database.categoryDao().observeAll().first() }
+                val budgets = runBlocking { database.budgetDao().observeAll().first() }
+                assertEquals(0, categories.size)
+                assertEquals(0, budgets.size)
+                assertEquals(
+                    2,
+                    database.openHelper.readableDatabase.version
+                )
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(TEST_DATABASE)
+        }
+    }
+
+    private fun createVersionOneDatabase(context: Context, occurredOn: LocalDate) {
+        val databaseFile = context.getDatabasePath(TEST_DATABASE)
+        databaseFile.parentFile?.mkdirs()
+        val database = SQLiteDatabase.openOrCreateDatabase(databaseFile.absolutePath, null)
+        try {
+            database.version = 1
+            database.execSQL(
                 "CREATE TABLE transactions (" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
                     "amountPaise INTEGER NOT NULL, " +
@@ -39,55 +81,28 @@ class AppDatabaseMigrationTest {
                     "occurredOn INTEGER NOT NULL, " +
                     "note TEXT NOT NULL)"
             )
-            versionOne.execSQL(
+            database.execSQL(
                 "CREATE INDEX index_transactions_categoryId ON transactions (categoryId)"
             )
-            versionOne.execSQL(
+            database.execSQL(
                 "CREATE INDEX index_transactions_occurredOn ON transactions (occurredOn)"
             )
-            versionOne.execSQL(
+            database.execSQL(
                 "INSERT INTO transactions " +
                     "(amountPaise, currency, kind, categoryId, description, occurredOn, note) " +
                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                arrayOf(
+                arrayOf<Any>(
                     123_456_789L,
                     "INR",
                     "EXPENSE",
                     7L,
                     "Fake test purchase",
-                    occurredOn,
+                    occurredOn.toEpochDay(),
                     "Fake test note"
                 )
             )
         } finally {
-            versionOne.close()
-        }
-
-        val migrated = helper.runMigrationsAndValidate(
-            TEST_DATABASE,
-            2,
-            true,
-            AppDatabase.MIGRATION_1_2
-        )
-        try {
-            migrated.query("SELECT amountPaise, currency, description, note FROM transactions").use { cursor ->
-                assertEquals(1, cursor.getCount())
-                assertEquals(true, cursor.moveToFirst())
-                assertEquals(123_456_789L, cursor.getLong(0))
-                assertEquals("INR", cursor.getString(1))
-                assertEquals("Fake test purchase", cursor.getString(2))
-                assertEquals("Fake test note", cursor.getString(3))
-            }
-            migrated.query("SELECT COUNT(*) FROM categories").use { cursor ->
-                assertEquals(true, cursor.moveToFirst())
-                assertEquals(0, cursor.getInt(0))
-            }
-            migrated.query("SELECT COUNT(*) FROM budgets").use { cursor ->
-                assertEquals(true, cursor.moveToFirst())
-                assertEquals(0, cursor.getInt(0))
-            }
-        } finally {
-            migrated.close()
+            database.close()
         }
     }
 }
