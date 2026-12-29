@@ -1,14 +1,15 @@
-package com.example.paiseledger.ui
+package io.github.kissoreo.paiseledger.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.paiseledger.data.local.AppDatabase
-import com.example.paiseledger.data.local.BudgetEntity
-import com.example.paiseledger.data.local.CategoryEntity
-import com.example.paiseledger.data.local.TransactionEntity
-import com.example.paiseledger.domain.INR
-import com.example.paiseledger.domain.TransactionKind
+import io.github.kissoreo.paiseledger.data.local.AppDatabase
+import io.github.kissoreo.paiseledger.data.local.BudgetEntity
+import io.github.kissoreo.paiseledger.data.local.CategoryEntity
+import io.github.kissoreo.paiseledger.data.local.TransactionEntity
+import io.github.kissoreo.paiseledger.domain.CategoryRules
+import io.github.kissoreo.paiseledger.domain.INR
+import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -164,8 +165,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addCategory(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isBlank()) {
+        val trimmed = CategoryRules.normalizeName(name)
+        if (trimmed == null) {
             _message.value = "Enter a category name."
             return
         }
@@ -179,12 +180,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun renameCategory(category: CategoryEntity, newName: String) {
+        val trimmed = CategoryRules.normalizeName(newName)
+        if (trimmed == null) {
+            _message.value = "Enter a category name."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                categoryDao.update(category.copy(name = trimmed))
+                _message.value = null
+            } catch (_: Exception) {
+                _message.value = "Could not rename the category. Please try again."
+            }
+        }
+    }
+
     fun deleteCategory(category: CategoryEntity) {
         viewModelScope.launch {
             try {
                 val transactionCount = transactionDao.countForCategory(category.id)
                 val budgetCount = budgetDao.countForCategory(category.id)
-                if (transactionCount > 0 || budgetCount > 0) {
+                if (!CategoryRules.canDelete(transactionCount, budgetCount)) {
                     _message.value = "Remove its transactions and budgets first."
                 } else {
                     categoryDao.delete(category)

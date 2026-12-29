@@ -1,10 +1,10 @@
-package com.example.paiseledger.data.local
+package io.github.kissoreo.paiseledger.data.local
 
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
-import com.example.paiseledger.domain.INR
-import com.example.paiseledger.domain.TransactionKind
+import io.github.kissoreo.paiseledger.domain.INR
+import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
 import java.time.YearMonth
 

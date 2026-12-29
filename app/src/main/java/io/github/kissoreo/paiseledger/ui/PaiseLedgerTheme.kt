@@ -1,4 +1,4 @@
-package com.example.paiseledger.ui
+package io.github.kissoreo.paiseledger.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography

@@ -1,4 +1,4 @@
-package com.example.paiseledger
+package io.github.kissoreo.paiseledger
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -6,9 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.paiseledger.ui.MainScreen
-import com.example.paiseledger.ui.MainViewModel
-import com.example.paiseledger.ui.PaiseLedgerTheme
+import io.github.kissoreo.paiseledger.ui.MainScreen
+import io.github.kissoreo.paiseledger.ui.MainViewModel
+import io.github.kissoreo.paiseledger.ui.PaiseLedgerTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {

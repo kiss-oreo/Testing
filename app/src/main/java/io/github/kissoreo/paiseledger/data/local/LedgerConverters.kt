@@ -1,7 +1,7 @@
-package com.example.paiseledger.data.local
+package io.github.kissoreo.paiseledger.data.local
 
 import androidx.room.TypeConverter
-import com.example.paiseledger.domain.TransactionKind
+import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
 import java.time.YearMonth
 
