@@ -77,8 +77,9 @@ The Room schema is unchanged for this stage.
 
 ## Stage status and verification
 
-CSV source and fake-data unit tests are present, but this stage is **not yet
-verified** until the GitHub Actions test/build result and a downloadable APK are
-available. The signed-release build still depends on the four signing secrets;
-no signed CSV APK or phone-test result is claimed yet. Later stages will have
-their own PRs, tests, APK reports, and phone-test lists.
+CSV source and fake-data unit tests are present. CI runs the unit/Room tests,
+debug and signed-release APK builds, merged-manifest privacy checks, and
+`apksigner` verification when the four signing secrets are configured. The
+latest CI result and downloadable APK artifact are tracked in PR #3. Phone tests
+have not yet been run; no phone-test result or merge is claimed. Later stages
+will have their own PRs, tests, APK reports, and phone-test lists.
