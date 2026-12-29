@@ -32,7 +32,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit and Room migration tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee gradle-test.log
+
+      - name: Save Gradle test output for diagnosis
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-test-output-${{ github.run_id }}
+          path: gradle-test.log
+          if-no-files-found: warn
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
