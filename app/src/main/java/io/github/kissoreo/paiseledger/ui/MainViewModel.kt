@@ -3,12 +3,13 @@ package io.github.kissoreo.paiseledger.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.room.withTransaction
 import io.github.kissoreo.paiseledger.data.local.AppDatabase
+import io.github.kissoreo.paiseledger.data.local.CsvImportRepository
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CategoryRules
+import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvDuplicates
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvParseException
@@ -65,6 +66,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val transactionDao = database.transactionDao()
     private val categoryDao = database.categoryDao()
     private val budgetDao = database.budgetDao()
+    private val csvImportRepository = CsvImportRepository(database)
 
     private val _searchQuery = MutableStateFlow("")
     private val _selectedMonth = MutableStateFlow(YearMonth.now())
@@ -295,13 +297,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _csvImport.value = _csvImport.value.copy(
             rows = _csvImport.value.rows.map { row ->
                 if (row.rowNumber == rowNumber) row.copy(included = included) else row
-            }
+            },
+            error = null
         )
+    }
+
+    fun setCsvRowCategory(rowNumber: Int, categoryId: Long?) {
+        _csvImport.value = _csvImport.value.copy(
+            rows = CsvCategoryRules.assign(_csvImport.value.rows, rowNumber, categoryId),
+            error = null
+        )
+    }
+
+    fun applyCsvCategoryToSelected(categoryId: Long) {
+        if (categoryId <= 0) {
+            _csvImport.value = _csvImport.value.copy(error = "Choose a category first.")
+            return
+        }
+        if (_csvImport.value.rows.none { it.included }) {
+            _csvImport.value = _csvImport.value.copy(error = "Select at least one row first.")
+            return
+        }
+        _csvImport.value = _csvImport.value.copy(
+            rows = CsvCategoryRules.applyToSelected(_csvImport.value.rows, categoryId),
+            error = null
+        )
+    }
+
+    fun addCategoryFromImport(name: String) {
+        if (CategoryRules.normalizeName(name) == null) {
+            _csvImport.value = _csvImport.value.copy(error = "Enter a category name.")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val categoryId = csvImportRepository.addCategory(name)
+                if (categoryId == null) {
+                    _csvImport.value = _csvImport.value.copy(error = "Enter a category name.")
+                } else {
+                    // Deliberately do not replace _csvImport: the review stays intact.
+                    _message.value = "Category added. Assign it to review rows."
+                }
+            } catch (_: Exception) {
+                _csvImport.value = _csvImport.value.copy(
+                    error = "Could not add the category. Please try again."
+                )
+            }
+        }
     }
 
     fun removeCsvRow(rowNumber: Int) {
         _csvImport.value = _csvImport.value.copy(
-            rows = _csvImport.value.rows.filterNot { it.rowNumber == rowNumber }
+            rows = _csvImport.value.rows.filterNot { it.rowNumber == rowNumber },
+            error = null
         )
     }
 
@@ -309,36 +357,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _csvImport.value = CsvImportState()
     }
 
-    fun saveCsvImport(categoryId: Long) {
-        if (categoryId <= 0) {
-            _csvImport.value = _csvImport.value.copy(error = "Choose a category before saving.")
-            return
-        }
-        val selected = _csvImport.value.rows.filter { it.included }
-        if (selected.isEmpty()) {
-            _csvImport.value = _csvImport.value.copy(error = "Select at least one row to import.")
-            return
-        }
+    fun saveCsvImport() {
+        val rows = _csvImport.value.rows
         viewModelScope.launch {
             _csvImport.value = _csvImport.value.copy(isSaving = true, error = null)
             try {
-                database.withTransaction {
-                    selected.forEach { row ->
-                        transactionDao.insert(
-                            TransactionEntity(
-                                amountPaise = row.transaction.amountPaise,
-                                currency = INR,
-                                kind = row.transaction.kind,
-                                categoryId = categoryId,
-                                description = row.transaction.description,
-                                occurredOn = row.transaction.occurredOn,
-                                note = "Imported from CSV"
-                            )
-                        )
-                    }
+                val result = csvImportRepository.save(rows)
+                if (result.error != null) {
+                    _csvImport.value = _csvImport.value.copy(
+                        isSaving = false,
+                        error = result.error
+                    )
+                } else {
+                    _csvImport.value = CsvImportState()
+                    _message.value = "Imported ${result.insertedCount} transaction(s)."
                 }
-                _csvImport.value = CsvImportState()
-                _message.value = "Imported ${selected.size} transaction(s)."
             } catch (_: Exception) {
                 _csvImport.value = _csvImport.value.copy(
                     isSaving = false,

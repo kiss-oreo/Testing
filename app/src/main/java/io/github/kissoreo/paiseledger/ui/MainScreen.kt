@@ -93,7 +93,7 @@ fun MainScreen(
 
     val tabs = listOf(
         "Dashboard" to Icons.Filled.Home,
-        "Transactions" to Icons.Filled.List,
+        "Txns" to Icons.Filled.List,
         "Budgets" to Icons.Filled.AccountBalanceWallet,
         "Categories" to Icons.Filled.Category,
         "CSV" to Icons.Filled.UploadFile
@@ -114,7 +114,13 @@ fun MainScreen(
                                 modifier = Modifier.size(24.dp)
                             )
                         },
-                        label = { Text(tab.first) }
+                        label = {
+                            Text(
+                                tab.first,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
                 }
             }
@@ -158,6 +164,9 @@ fun MainScreen(
                     onPickFile = onPickCsv,
                     onToggle = viewModel::setCsvRowIncluded,
                     onRemove = viewModel::removeCsvRow,
+                    onCategorySelected = viewModel::setCsvRowCategory,
+                    onApplyCategoryToSelected = viewModel::applyCsvCategoryToSelected,
+                    onAddCategory = viewModel::addCategoryFromImport,
                     onSave = viewModel::saveCsvImport,
                     onClear = viewModel::clearCsvImport
                 )

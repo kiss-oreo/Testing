@@ -22,6 +22,7 @@ data class CsvTransaction(
 data class CsvReviewRow(
     val rowNumber: Int,
     val transaction: CsvTransaction,
+    val categoryId: Long? = null,
     val duplicate: Boolean = false,
     val included: Boolean = true
 )

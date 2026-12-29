@@ -3,6 +3,7 @@ package io.github.kissoreo.paiseledger.domain
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,6 +22,7 @@ class CsvParserTest {
         assertEquals(TransactionKind.EXPENSE, transaction.kind)
         assertEquals(LocalDate.of(2026, 1, 15), transaction.occurredOn)
         assertEquals("UPI/IMPS/NEFT fake merchant, test", transaction.description)
+        assertNull(rows.single().categoryId)
     }
 
     @Test

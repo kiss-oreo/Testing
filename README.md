@@ -1,8 +1,10 @@
 # Paise Ledger
 
-A fresh, offline-first Android personal-finance app. Stage 1 contains the ledger,
-INR/paise money handling, categories, monthly budgets, dashboard, and Room
-migrations. CSV/PDF import, local AI, backup, and app lock are later stages.
+A fresh, offline-first Android personal-finance app. The ledger contains INR/paise
+money handling, categories, monthly budgets, dashboard, and non-destructive Room
+migrations. The current stage adds reviewed CSV statement import. PDF import,
+optional local AI category suggestions, encrypted backup, and app lock remain
+separate later stages.
 
 ## Privacy and data rules
 
