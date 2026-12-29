@@ -1,4 +1,4 @@
-package com.example.paiseledger.data.local
+package io.github.kissoreo.paiseledger.data.local
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase

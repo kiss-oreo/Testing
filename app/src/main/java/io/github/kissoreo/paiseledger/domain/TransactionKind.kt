@@ -1,4 +1,4 @@
-package com.example.paiseledger.domain
+package io.github.kissoreo.paiseledger.domain
 
 enum class TransactionKind {
     EXPENSE,

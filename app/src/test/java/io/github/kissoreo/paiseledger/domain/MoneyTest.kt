@@ -1,4 +1,4 @@
-package com.example.paiseledger.domain
+package io.github.kissoreo.paiseledger.domain
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows

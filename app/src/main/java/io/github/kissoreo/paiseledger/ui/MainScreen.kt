@@ -1,4 +1,4 @@
-package com.example.paiseledger.ui
+package io.github.kissoreo.paiseledger.ui
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
@@ -46,12 +46,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.paiseledger.data.local.BudgetEntity
-import com.example.paiseledger.data.local.CategoryEntity
-import com.example.paiseledger.data.local.TransactionEntity
-import com.example.paiseledger.domain.InrMoney
-import com.example.paiseledger.domain.LedgerDates
-import com.example.paiseledger.domain.TransactionKind
+import io.github.kissoreo.paiseledger.data.local.BudgetEntity
+import io.github.kissoreo.paiseledger.data.local.CategoryEntity
+import io.github.kissoreo.paiseledger.data.local.TransactionEntity
+import io.github.kissoreo.paiseledger.domain.InrMoney
+import io.github.kissoreo.paiseledger.domain.LedgerDates
+import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -66,6 +66,8 @@ fun MainScreen(
     var tabIndex by remember { mutableStateOf(0) }
     var showTransactionEditor by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
+    var pendingTransactionDelete by remember { mutableStateOf<TransactionEntity?>(null) }
+    var pendingCategoryDelete by remember { mutableStateOf<CategoryEntity?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     fun openAddTransaction() {
@@ -130,7 +132,7 @@ fun MainScreen(
                     onSearch = viewModel::setSearchQuery,
                     onAdd = ::openAddTransaction,
                     onEdit = ::openEditTransaction,
-                    onDelete = viewModel::deleteTransaction
+                    onDelete = { pendingTransactionDelete = it }
                 )
                 2 -> BudgetsScreen(
                     state = state,
@@ -142,7 +144,8 @@ fun MainScreen(
                 3 -> CategoriesScreen(
                     state = state,
                     onAddCategory = viewModel::addCategory,
-                    onDeleteCategory = viewModel::deleteCategory
+                    onRenameCategory = viewModel::renameCategory,
+                    onDeleteCategory = { pendingCategoryDelete = it }
                 )
             }
         }
@@ -181,6 +184,30 @@ fun MainScreen(
                 }
                 showTransactionEditor = false
                 editingTransaction = null
+            }
+        )
+    }
+
+    pendingTransactionDelete?.let { transaction ->
+        ConfirmDeleteDialog(
+            title = "Delete transaction?",
+            message = "Delete this transaction? This cannot be undone.",
+            onDismiss = { pendingTransactionDelete = null },
+            onConfirm = {
+                viewModel.deleteTransaction(transaction)
+                pendingTransactionDelete = null
+            }
+        )
+    }
+
+    pendingCategoryDelete?.let { category ->
+        ConfirmDeleteDialog(
+            title = "Delete category?",
+            message = "Delete this category? It must have no transactions or budgets.",
+            onDismiss = { pendingCategoryDelete = null },
+            onConfirm = {
+                viewModel.deleteCategory(category)
+                pendingCategoryDelete = null
             }
         )
     }
@@ -363,9 +390,14 @@ private fun BudgetsScreen(
 private fun CategoriesScreen(
     state: LedgerUiState,
     onAddCategory: (String) -> Unit,
+    onRenameCategory: (CategoryEntity, String) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    var renamingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var renameError by remember { mutableStateOf<String?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -402,12 +434,65 @@ private fun CategoriesScreen(
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium
                     )
+                    TextButton(
+                        onClick = {
+                            renamingCategory = category
+                            renameText = category.name
+                            renameError = null
+                        }
+                    ) {
+                        Text("Rename")
+                    }
                     TextButton(onClick = { onDeleteCategory(category) }) {
                         Text("Delete")
                     }
                 }
             }
         }
+    }
+
+    val categoryToRename = renamingCategory
+    if (categoryToRename != null) {
+        AlertDialog(
+            onDismissRequest = { renamingCategory = null },
+            title = { Text("Rename category") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = {
+                            renameText = it
+                            renameError = null
+                        },
+                        label = { Text("Category name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    renameError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (renameText.isBlank()) {
+                            renameError = "Enter a category name."
+                        } else {
+                            onRenameCategory(categoryToRename, renameText)
+                            renamingCategory = null
+                        }
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingCategory = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 
@@ -535,6 +620,26 @@ private fun CategoryPicker(
             }
         }
     }
+}
+
+@Composable
+private fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Delete") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

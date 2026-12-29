@@ -1,4 +1,4 @@
-package com.example.paiseledger.domain
+package io.github.kissoreo.paiseledger.domain
 
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
