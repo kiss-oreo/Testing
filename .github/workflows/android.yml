@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 40
     permissions:
       contents: read
+      pull-requests: write
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -32,6 +33,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit and Room migration tests
+        id: tests
         run: |
           set -o pipefail
           ./gradlew testDebugUnitTest --stacktrace 2>&1 | tee gradle-test.log
@@ -43,6 +45,25 @@ jobs:
           name: gradle-test-output-${{ github.run_id }}
           path: gradle-test.log
           if-no-files-found: warn
+
+      - name: Publish temporary compiler diagnostics
+        if: failure() && steps.tests.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f gradle-test.log ]; then
+            pr_branch="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+            pr_number=$(gh pr list --head "$pr_branch" --json number --jq '.[0].number // empty')
+            if [ -n "$pr_number" ]; then
+              {
+                echo "### Temporary CI diagnostics (fake test output only)"
+                echo '```text'
+                grep -E '(^e:|^> Task|FAILED|FAILURE:|Caused by:|Exception|error:)' gradle-test.log | tail -120
+                echo '```'
+              } > ci-diagnostics.md
+              gh pr comment "$pr_number" --body-file ci-diagnostics.md
+            fi
+          fi
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
