@@ -3,15 +3,22 @@ package io.github.kissoreo.paiseledger.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import io.github.kissoreo.paiseledger.data.local.AppDatabase
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CategoryRules
+import io.github.kissoreo.paiseledger.domain.CsvDuplicates
+import io.github.kissoreo.paiseledger.domain.CsvImportState
+import io.github.kissoreo.paiseledger.domain.CsvParseException
+import io.github.kissoreo.paiseledger.domain.CsvParser
+import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +27,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class LedgerUiState(
     val allTransactions: List<TransactionEntity> = emptyList(),
@@ -61,8 +69,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _searchQuery = MutableStateFlow("")
     private val _selectedMonth = MutableStateFlow(YearMonth.now())
     private val _message = MutableStateFlow<String?>(null)
+    private val _csvImport = MutableStateFlow(CsvImportState())
 
     val message: StateFlow<String?> = _message.asStateFlow()
+    val csvImportState: StateFlow<CsvImportState> = _csvImport.asStateFlow()
 
     val uiState: StateFlow<LedgerUiState> = combine(
         transactionDao.observeAll(),
@@ -246,6 +256,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _message.value = null
             } catch (_: Exception) {
                 _message.value = "Could not delete the budget. Please try again."
+            }
+        }
+    }
+
+    fun loadCsv(content: String) {
+        viewModelScope.launch {
+            _csvImport.value = CsvImportState(isLoading = true)
+            try {
+                val parsed = withContext(Dispatchers.IO) { CsvParser.parse(content) }
+                val existing = transactionDao.observeAll().first().map { transaction ->
+                    CsvTransaction(
+                        amountPaise = transaction.amountPaise,
+                        currency = transaction.currency,
+                        kind = transaction.kind,
+                        description = transaction.description,
+                        occurredOn = transaction.occurredOn
+                    )
+                }
+                _csvImport.value = CsvImportState(
+                    rows = CsvDuplicates.mark(parsed, existing)
+                )
+            } catch (error: CsvParseException) {
+                _csvImport.value = CsvImportState(error = error.message ?: "Could not parse CSV.")
+            } catch (_: Exception) {
+                _csvImport.value = CsvImportState(
+                    error = "Could not read the CSV. Check the file and try again."
+                )
+            }
+        }
+    }
+
+    fun setCsvImportError(error: String) {
+        _csvImport.value = CsvImportState(error = error)
+    }
+
+    fun setCsvRowIncluded(rowNumber: Int, included: Boolean) {
+        _csvImport.value = _csvImport.value.copy(
+            rows = _csvImport.value.rows.map { row ->
+                if (row.rowNumber == rowNumber) row.copy(included = included) else row
+            }
+        )
+    }
+
+    fun removeCsvRow(rowNumber: Int) {
+        _csvImport.value = _csvImport.value.copy(
+            rows = _csvImport.value.rows.filterNot { it.rowNumber == rowNumber }
+        )
+    }
+
+    fun clearCsvImport() {
+        _csvImport.value = CsvImportState()
+    }
+
+    fun saveCsvImport(categoryId: Long) {
+        if (categoryId <= 0) {
+            _csvImport.value = _csvImport.value.copy(error = "Choose a category before saving.")
+            return
+        }
+        val selected = _csvImport.value.rows.filter { it.included }
+        if (selected.isEmpty()) {
+            _csvImport.value = _csvImport.value.copy(error = "Select at least one row to import.")
+            return
+        }
+        viewModelScope.launch {
+            _csvImport.value = _csvImport.value.copy(isSaving = true, error = null)
+            try {
+                database.withTransaction {
+                    selected.forEach { row ->
+                        transactionDao.insert(
+                            TransactionEntity(
+                                amountPaise = row.transaction.amountPaise,
+                                currency = INR,
+                                kind = row.transaction.kind,
+                                categoryId = categoryId,
+                                description = row.transaction.description,
+                                occurredOn = row.transaction.occurredOn,
+                                note = "Imported from CSV"
+                            )
+                        )
+                    }
+                }
+                _csvImport.value = CsvImportState()
+                _message.value = "Imported ${selected.size} transaction(s)."
+            } catch (_: Exception) {
+                _csvImport.value = _csvImport.value.copy(
+                    isSaving = false,
+                    error = "Could not save the reviewed rows. Please try again."
+                )
             }
         }
     }
