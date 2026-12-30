@@ -94,8 +94,10 @@ analytics, advertising, or network-state permission.
 Choose a GGUF with Android's document picker. The app takes persistable read
 access, revalidates a saved selection after process restart, and keeps the document
 at its original URI. It passes a read-only `/proc/self/fd/...` descriptor path to
-the native engine and never copies the model. The limit is 1 GiB. Load, Unload,
-Remove, and cooperative Cancel are available; cancellation cannot forcibly stop a
+the native engine and never copies the model. Before loading, the app installs a
+no-op callback for llama.cpp/GGML logging and fails closed if that public hook is
+unavailable. The limit is 1 GiB. Load, Unload, Remove, and cooperative Cancel are
+available; cancellation cannot forcibly stop a
 native call in this wrapper. Missing, invalid, oversized, and cancelled selections
 are handled without disabling the rest of the app.
 

@@ -26,7 +26,7 @@ jobs:
       - name: Set up Android SDK 35
         uses: android-actions/setup-android@v4.0.4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -36,6 +36,12 @@ jobs:
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
+
+      - name: Verify native privacy shim packaging
+        run: |
+          apk=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$apk"
+          unzip -l "$apk" | grep 'libpaise_ledger_privacy.so'
 
       - name: Audit published local model AAR
         run: |

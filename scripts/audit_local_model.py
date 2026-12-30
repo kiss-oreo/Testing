@@ -28,7 +28,7 @@ FORBIDDEN_PERMISSIONS = {
     "com.google.android.gms.permission.AD_ID",
 }
 
-# These formats wrote user/system/assistant text in reviewed GGUF wrappers.
+# Unguarded formats wrote user/system/assistant text in reviewed GGUF wrappers.
 # Keep this list content-free: only labels and archive entry names are reported.
 PROMPT_LOG_FORMATS = {
     b"Formatted and added": "formatted chat message log",
@@ -40,10 +40,13 @@ PROMPT_LOG_FORMATS = {
     b"launchCompletion: completion": "Kotlin completion parameter log",
     b"Prompt: %.100s": "truncated prompt log",
     b"prompt='%s'": "native prompt log",
-    # Signatures from the pinned llama.cpp tokenizer/batch implementation. These
-    # are content dumps when their debug guards are enabled; their presence is
-    # treated as a failed audit even though the reviewed wrapper does not enable
-    # those guards.
+}
+
+# The pinned llama.cpp source contains these debug dumps behind tokenizer debug
+# defines or a nonzero batch-debug argument. They are reported separately because
+# the app installs a no-op llama_log_set callback before loading. If that public
+# hook is absent, their presence is a privacy failure instead of being waived.
+REVIEWED_DEBUG_LOG_FORMATS = {
     b"FF: (%ld %ld %ld) '%s'": "tokenizer raw-text debug log",
     b"FL: (%ld %ld) '%s'": "tokenizer raw-text debug log",
     b"FR: (%ld %ld) '%s'": "tokenizer raw-text debug log",
@@ -74,17 +77,27 @@ def report_error(message: str) -> None:
     print("::error title=Local model privacy::" + message)
 
 
-def scan_bytes(data: bytes, entry: str, findings: list[str]) -> None:
+def scan_bytes(
+    data: bytes,
+    entry: str,
+    findings: list[str],
+    reviewed_findings: list[str],
+) -> None:
     for needle, label in PROMPT_LOG_FORMATS.items():
         if needle in data:
             findings.append(f"{label} in {entry}")
+    for needle, label in REVIEWED_DEBUG_LOG_FORMATS.items():
+        if needle in data:
+            reviewed_findings.append(f"{label} in {entry}")
 
 
-def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str]]:
+def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str], list[str], bool]:
     permissions_found: set[str] = set()
     findings: list[str] = []
+    reviewed_findings: list[str] = []
     native_entries: list[str] = []
     notice_entries: list[str] = []
+    logging_hook_available = False
 
     with zipfile.ZipFile(aar_path) as aar:
         names = aar.namelist()
@@ -95,7 +108,12 @@ def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str]]:
         for name in names:
             if name.endswith(".so"):
                 native_entries.append(name)
-                scan_bytes(aar.read(name), name, findings)
+                native_bytes = aar.read(name)
+                scan_bytes(native_bytes, name, findings, reviewed_findings)
+                if name.endswith("libllama.so"):
+                    logging_hook_available |= b"llama_log_set" in native_bytes
+                    if b"llama_log_set" not in native_bytes:
+                        findings.append("public native logging-disable hook is unavailable")
             elif name.endswith("NOTICE") or name.endswith("NOTICES.txt"):
                 notice_entries.append(name)
 
@@ -103,9 +121,22 @@ def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str]]:
             with zipfile.ZipFile(io.BytesIO(aar.read("classes.jar"))) as classes:
                 for name in classes.namelist():
                     if not name.endswith("/"):
-                        scan_bytes(classes.read(name), "classes.jar!" + name, findings)
+                        scan_bytes(
+                            classes.read(name),
+                            "classes.jar!" + name,
+                            findings,
+                            reviewed_findings,
+                        )
 
-    return permissions_found, findings, native_entries + notice_entries
+    if reviewed_findings and not logging_hook_available:
+        findings.append("content-dump signatures require the unavailable logging-disable hook")
+    return (
+        permissions_found,
+        findings,
+        native_entries + notice_entries,
+        reviewed_findings,
+        logging_hook_available,
+    )
 
 
 def main() -> int:
@@ -119,7 +150,13 @@ def main() -> int:
         return 1
 
     try:
-        aar_permissions, findings, packaged_entries = scan_aar(aar_path)
+        (
+            aar_permissions,
+            findings,
+            packaged_entries,
+            reviewed_findings,
+            logging_hook_available,
+        ) = scan_aar(aar_path)
     except (OSError, ValueError, ET.ParseError, zipfile.BadZipFile) as error:
         report_error(f"cannot inspect published AAR: {type(error).__name__}: {error}")
         return 1
@@ -139,6 +176,10 @@ def main() -> int:
         "packaged native/license entries: "
         + (", ".join(packaged_entries) or "none found")
     )
+    if logging_hook_available:
+        report_notice("public llama_log_set hook found; app installs a no-op callback before load")
+    for finding in reviewed_findings:
+        report_notice("reviewed guarded debug signature: " + finding)
 
     forbidden = sorted(all_permissions & FORBIDDEN_PERMISSIONS)
     if forbidden:
@@ -150,7 +191,7 @@ def main() -> int:
     if findings:
         return 1
 
-    report_notice("no known prompt-text log formats or forbidden permissions found")
+    report_notice("no unguarded prompt-text log formats or forbidden permissions found")
     return 0
 
 

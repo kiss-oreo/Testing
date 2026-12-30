@@ -24,8 +24,10 @@ class LocalModelManager(context: Context) {
     private val resolver = context.contentResolver
     private var model: LlamaModel? = null
     private var modelDescriptor: ParcelFileDescriptor? = null
+    private var nativeLoggingDisabled = false
 
     suspend fun load(uri: Uri) {
+        ensureNativeLoggingDisabled()
         close()
         val descriptor = withContext(Dispatchers.IO) {
             resolver.openFileDescriptor(uri, "r")
@@ -51,6 +53,23 @@ class LocalModelManager(context: Context) {
             throw error
         }
     }
+
+    @Synchronized
+    private fun ensureNativeLoggingDisabled() {
+        if (nativeLoggingDisabled) return
+        // Load dependencies in the same order as the published wrapper. Failure is
+        // deliberately fatal to model loading, never a fallback to noisy logging.
+        for (library in listOf("ggml-base", "ggml-cpu", "ggml", "llama")) {
+            runCatching { System.loadLibrary(library) }
+        }
+        System.loadLibrary("paise_ledger_privacy")
+        if (!disableNativeLogging()) {
+            throw IllegalStateException("Native logging protection is unavailable")
+        }
+        nativeLoggingDisabled = true
+    }
+
+    private external fun disableNativeLogging(): Boolean
 
     suspend fun complete(prompt: String): String {
         val current = model ?: throw IllegalStateException("Model is not loaded")
