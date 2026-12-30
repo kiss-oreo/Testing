@@ -37,6 +37,17 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Audit published local model AAR
+        run: |
+          aar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/dev.ffmpegkit-maintained/llama-android/0.1.1" -name 'llama-android-0.1.1.aar' -print -quit)
+          test -n "$aar"
+          merged=$(find app/build/intermediates -type f -path '*merged*AndroidManifest.xml' | grep '/processDebugManifest/' | head -n 1)
+          if [ -n "$merged" ]; then
+            python3 scripts/audit_local_model.py "$aar" "$merged"
+          else
+            python3 scripts/audit_local_model.py "$aar"
+          fi
+
       - name: Check merged manifest privacy
         run: python3 scripts/check_merged_manifest.py
 

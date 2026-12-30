@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""Audit a published local-GGUF AAR without exposing model or prompt text.
+
+Usage: audit_local_model.py MODEL_AAR [MERGED_ANDROID_MANIFEST]
+
+The scan is intentionally limited to known content-logging formats. It is an
+additional privacy gate, not a substitute for source review or phone tests.
+"""
+
+from __future__ import annotations
+
+import io
+import sys
+import zipfile
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+FORBIDDEN_PERMISSIONS = {
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.CHANGE_NETWORK_STATE",
+    "android.permission.CHANGE_WIFI_STATE",
+    "android.permission.GET_ACCOUNTS",
+    "android.permission.USE_CREDENTIALS",
+    "android.permission.AUTHENTICATE_ACCOUNTS",
+    "com.google.android.gms.permission.AD_ID",
+}
+
+# These formats wrote user/system/assistant text in reviewed GGUF wrappers.
+# Keep this list content-free: only labels and archive entry names are reported.
+PROMPT_LOG_FORMATS = {
+    b"Formatted and added": "formatted chat message log",
+    b"System prompt received": "raw system prompt log",
+    b"User prompt received": "raw user prompt log",
+    b"token: `%s`": "prompt token text log",
+    b"cached: `%s`": "generated token text log",
+    b"doCompletion: prompt": "native completion prompt log",
+    b"launchCompletion: completion": "Kotlin completion parameter log",
+    b"Prompt: %.100s": "truncated prompt log",
+    b"prompt='%s'": "native prompt log",
+}
+
+
+def permissions(manifest_bytes: bytes, source: str) -> set[str]:
+    root = ET.fromstring(manifest_bytes)
+    return {
+        node.attrib.get(ANDROID + "name", "")
+        for node in root.findall("uses-permission")
+    }
+
+
+def report_notice(message: str) -> None:
+    # Workflow commands are escaped so a malformed entry cannot inject commands.
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print("::notice title=Local model audit::" + message)
+
+
+def report_error(message: str) -> None:
+    message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print("::error title=Local model privacy::" + message)
+
+
+def scan_bytes(data: bytes, entry: str, findings: list[str]) -> None:
+    for needle, label in PROMPT_LOG_FORMATS.items():
+        if needle in data:
+            findings.append(f"{label} in {entry}")
+
+
+def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str]]:
+    permissions_found: set[str] = set()
+    findings: list[str] = []
+    native_entries: list[str] = []
+    notice_entries: list[str] = []
+
+    with zipfile.ZipFile(aar_path) as aar:
+        names = aar.namelist()
+        if "AndroidManifest.xml" not in names:
+            raise ValueError("AAR has no AndroidManifest.xml")
+        permissions_found |= permissions(aar.read("AndroidManifest.xml"), "AAR manifest")
+
+        for name in names:
+            if name.endswith(".so"):
+                native_entries.append(name)
+                scan_bytes(aar.read(name), name, findings)
+            elif name.endswith("NOTICE") or name.endswith("NOTICES.txt"):
+                notice_entries.append(name)
+
+        if "classes.jar" in names:
+            with zipfile.ZipFile(io.BytesIO(aar.read("classes.jar"))) as classes:
+                for name in classes.namelist():
+                    if not name.endswith("/"):
+                        scan_bytes(classes.read(name), "classes.jar!" + name, findings)
+
+    return permissions_found, findings, native_entries + notice_entries
+
+
+def main() -> int:
+    if len(sys.argv) not in (2, 3):
+        print("usage: audit_local_model.py MODEL_AAR [MERGED_ANDROID_MANIFEST]", file=sys.stderr)
+        return 2
+
+    aar_path = Path(sys.argv[1])
+    if not aar_path.is_file():
+        report_error(f"published AAR not found: {aar_path}")
+        return 1
+
+    try:
+        aar_permissions, findings, packaged_entries = scan_aar(aar_path)
+    except (OSError, ValueError, ET.ParseError, zipfile.BadZipFile) as error:
+        report_error(f"cannot inspect published AAR: {type(error).__name__}: {error}")
+        return 1
+
+    all_permissions = set(aar_permissions)
+    if len(sys.argv) == 3:
+        merged_path = Path(sys.argv[2])
+        try:
+            all_permissions |= permissions(merged_path.read_bytes(), "merged manifest")
+            report_notice(f"merged manifest: {merged_path}")
+        except (OSError, ET.ParseError) as error:
+            report_error(f"cannot inspect merged manifest: {error}")
+            return 1
+
+    report_notice("permissions: " + (", ".join(sorted(all_permissions)) or "none"))
+    report_notice(
+        "packaged native/license entries: "
+        + (", ".join(packaged_entries) or "none found")
+    )
+
+    forbidden = sorted(all_permissions & FORBIDDEN_PERMISSIONS)
+    if forbidden:
+        findings.append("forbidden offline/privacy permissions: " + ", ".join(forbidden))
+
+    for finding in findings:
+        report_error(finding)
+
+    if findings:
+        return 1
+
+    report_notice("no known prompt-text log formats or forbidden permissions found")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
