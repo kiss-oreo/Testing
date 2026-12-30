@@ -45,6 +45,9 @@ interface CategoryDao {
     @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE, id")
     fun observeAll(): Flow<List<CategoryEntity>>
 
+    @Query("SELECT id FROM categories")
+    suspend fun getAllIds(): List<Long>
+
     @Insert
     suspend fun insert(category: CategoryEntity): Long
 

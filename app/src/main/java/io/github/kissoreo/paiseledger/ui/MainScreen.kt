@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
+import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.InrMoney
 import io.github.kissoreo.paiseledger.domain.LedgerDates
 import io.github.kissoreo.paiseledger.domain.TransactionKind
@@ -61,7 +63,9 @@ import java.util.Locale
 fun MainScreen(
     viewModel: MainViewModel,
     state: LedgerUiState,
-    message: String?
+    csvState: CsvImportState,
+    message: String?,
+    onPickCsv: () -> Unit
 ) {
     var tabIndex by remember { mutableStateOf(0) }
     var showTransactionEditor by remember { mutableStateOf(false) }
@@ -89,9 +93,10 @@ fun MainScreen(
 
     val tabs = listOf(
         "Dashboard" to Icons.Filled.Home,
-        "Transactions" to Icons.Filled.List,
+        "Txns" to Icons.Filled.List,
         "Budgets" to Icons.Filled.AccountBalanceWallet,
-        "Categories" to Icons.Filled.Category
+        "Categories" to Icons.Filled.Category,
+        "CSV" to Icons.Filled.UploadFile
     )
 
     Scaffold(
@@ -109,7 +114,13 @@ fun MainScreen(
                                 modifier = Modifier.size(24.dp)
                             )
                         },
-                        label = { Text(tab.first) }
+                        label = {
+                            Text(
+                                tab.first,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
                 }
             }
@@ -146,6 +157,18 @@ fun MainScreen(
                     onAddCategory = viewModel::addCategory,
                     onRenameCategory = viewModel::renameCategory,
                     onDeleteCategory = { pendingCategoryDelete = it }
+                )
+                4 -> CsvImportScreen(
+                    state = csvState,
+                    categories = state.categories,
+                    onPickFile = onPickCsv,
+                    onToggle = viewModel::setCsvRowIncluded,
+                    onRemove = viewModel::removeCsvRow,
+                    onCategorySelected = viewModel::setCsvRowCategory,
+                    onApplyCategoryToSelected = viewModel::applyCsvCategoryToSelected,
+                    onAddCategory = viewModel::addCategoryFromImport,
+                    onSave = viewModel::saveCsvImport,
+                    onClear = viewModel::clearCsvImport
                 )
             }
         }

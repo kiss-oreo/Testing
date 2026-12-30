@@ -1,0 +1,318 @@
+package io.github.kissoreo.paiseledger.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.kissoreo.paiseledger.data.local.CategoryEntity
+import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
+import io.github.kissoreo.paiseledger.domain.CsvImportState
+import io.github.kissoreo.paiseledger.domain.CsvReviewRow
+import io.github.kissoreo.paiseledger.domain.InrMoney
+import io.github.kissoreo.paiseledger.domain.LedgerDates
+import io.github.kissoreo.paiseledger.domain.TransactionKind
+
+@Composable
+fun CsvImportScreen(
+    state: CsvImportState,
+    categories: List<CategoryEntity>,
+    onPickFile: () -> Unit,
+    onToggle: (Int, Boolean) -> Unit,
+    onRemove: (Int) -> Unit,
+    onCategorySelected: (Int, Long?) -> Unit,
+    onApplyCategoryToSelected: (Long) -> Unit,
+    onAddCategory: (String) -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit
+) {
+    var applyCategoryId by remember { mutableStateOf<Long?>(null) }
+    var newCategoryName by remember { mutableStateOf("") }
+    var newCategoryError by remember { mutableStateOf<String?>(null) }
+    val includedCount = state.rows.count { it.included }
+    val missingCategoryRows = CsvCategoryRules.missingCategoryRows(state.rows)
+
+    LaunchedEffect(state.isLoading) {
+        if (state.isLoading) {
+            applyCategoryId = null
+            newCategoryName = ""
+            newCategoryError = null
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item { Text("Import bank CSV", style = MaterialTheme.typography.headlineMedium) }
+        item {
+            Text("Choose a CSV from your device. Nothing is saved until you review and confirm.")
+        }
+        item {
+            Button(
+                onClick = onPickFile,
+                enabled = !state.isLoading && !state.isSaving,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another file")
+            }
+        }
+        if (state.isLoading || state.isSaving) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(if (state.isSaving) "Saving reviewed rows…" else "Reading CSV…")
+                }
+            }
+        }
+        val importError = state.error
+        if (importError != null) {
+            item { Text(importError, color = MaterialTheme.colorScheme.error) }
+        }
+
+        if (state.rows.isNotEmpty()) {
+            item {
+                Text(
+                    "Review ${state.rows.size} rows; $includedCount selected",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            item { Text("Duplicate flags are warnings, not automatic deletions.") }
+            if (missingCategoryRows.isNotEmpty()) {
+                item {
+                    Text(
+                        "Category needed for row(s): ${missingCategoryRows.joinToString()}",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            items(state.rows, key = { it.rowNumber }) { row ->
+                CsvReviewCard(
+                    row = row,
+                    categories = categories,
+                    enabled = !state.isSaving,
+                    onToggle = { onToggle(row.rowNumber, it) },
+                    onRemove = { onRemove(row.rowNumber) },
+                    onCategorySelected = { categoryId ->
+                        onCategorySelected(row.rowNumber, categoryId)
+                    }
+                )
+            }
+
+            item {
+                Text("Category assignment", style = MaterialTheme.typography.titleMedium)
+            }
+            item {
+                CsvCategoryPicker(
+                    categories = categories,
+                    selectedId = applyCategoryId,
+                    onSelected = { applyCategoryId = it },
+                    placeholder = "Choose category for all selected rows",
+                    enabled = !state.isSaving
+                )
+            }
+            item {
+                Button(
+                    onClick = {
+                        val categoryId = applyCategoryId
+                        if (categoryId != null) onApplyCategoryToSelected(categoryId)
+                    },
+                    enabled = applyCategoryId != null && includedCount > 0 && !state.isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Apply to all selected rows")
+                }
+            }
+            item {
+                Text("Selected rows means Included. You can override any row's category afterwards.")
+            }
+            item { Text("No category is assigned automatically.") }
+
+            item {
+                Text(
+                    "Create a category without leaving this review",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = newCategoryName,
+                    onValueChange = {
+                        newCategoryName = it
+                        newCategoryError = null
+                    },
+                    label = { Text("New category") },
+                    enabled = !state.isSaving,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            val categoryError = newCategoryError
+            if (categoryError != null) {
+                item { Text(categoryError, color = MaterialTheme.colorScheme.error) }
+            }
+            item {
+                Button(
+                    onClick = {
+                        val name = newCategoryName.trim()
+                        if (name.isBlank()) {
+                            newCategoryError = "Enter a category name."
+                        } else {
+                            onAddCategory(name)
+                            newCategoryName = ""
+                            newCategoryError = null
+                        }
+                    },
+                    enabled = !state.isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Add category")
+                }
+            }
+            item {
+                Button(
+                    onClick = onSave,
+                    enabled = includedCount > 0 && missingCategoryRows.isEmpty() && !state.isSaving,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save $includedCount reviewed row${if (includedCount == 1) "" else "s"}")
+                }
+            }
+            item {
+                TextButton(onClick = onClear, enabled = !state.isSaving) {
+                    Text("Clear review")
+                }
+            }
+        } else if (!state.isLoading) {
+            item {
+                Text("Supported layouts include date, description, amount, debit/credit, and Dr/Cr columns.")
+            }
+            item {
+                Text("Indian rupees only. Import text such as UPI, IMPS and NEFT stays in the narration.")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CsvReviewCard(
+    row: CsvReviewRow,
+    categories: List<CategoryEntity>,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+    onCategorySelected: (Long?) -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(
+                    selected = row.included,
+                    onClick = { onToggle(!row.included) },
+                    enabled = enabled,
+                    label = { Text(if (row.included) "Included" else "Excluded") }
+                )
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("Row ${row.rowNumber}", style = MaterialTheme.typography.bodySmall)
+            }
+            if (row.duplicate) {
+                Text("Possible duplicate", color = MaterialTheme.colorScheme.error)
+            }
+            Text(row.transaction.description, style = MaterialTheme.typography.titleMedium)
+            val prefix = if (row.transaction.kind == TransactionKind.INCOME) "+" else "-"
+            Text(
+                "${LedgerDates.format(row.transaction.occurredOn)} • " +
+                    prefix + InrMoney.format(row.transaction.amountPaise)
+            )
+            CsvCategoryPicker(
+                categories = categories,
+                selectedId = row.categoryId,
+                onSelected = onCategorySelected,
+                placeholder = "Category needed",
+                enabled = enabled
+            )
+            if (CsvCategoryRules.needsCategory(row)) {
+                Text(
+                    "Category needed for row ${row.rowNumber}",
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            TextButton(onClick = onRemove, enabled = enabled) {
+                Text("Remove from review")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CsvCategoryPicker(
+    categories: List<CategoryEntity>,
+    selectedId: Long?,
+    onSelected: (Long?) -> Unit,
+    placeholder: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedCategory = categories.firstOrNull { it.id == selectedId }
+    val displayName = selectedCategory?.name
+        ?: if (selectedId == null) placeholder else "Category unavailable"
+
+    Box(modifier = modifier) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            enabled = enabled && categories.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(displayName)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("No category") },
+                onClick = {
+                    onSelected(null)
+                    expanded = false
+                }
+            )
+            categories.forEach { category ->
+                DropdownMenuItem(
+                    text = { Text(category.name) },
+                    onClick = {
+                        onSelected(category.id)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}

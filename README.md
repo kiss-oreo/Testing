@@ -1,8 +1,10 @@
 # Paise Ledger
 
-A fresh, offline-first Android personal-finance app. Stage 1 contains the ledger,
-INR/paise money handling, categories, monthly budgets, dashboard, and Room
-migrations. CSV/PDF import, local AI, backup, and app lock are later stages.
+A fresh, offline-first Android personal-finance app. The ledger contains INR/paise
+money handling, categories, monthly budgets, dashboard, and non-destructive Room
+migrations. The current stage adds reviewed CSV statement import. PDF import,
+optional local AI category suggestions, encrypted backup, and app lock remain
+separate later stages.
 
 ## Privacy and data rules
 
@@ -52,8 +54,34 @@ Do not paste a private key or password into chat.
    alongside the debug APK. Keep this same keystore and secrets for every
    later stage so updates can replace earlier installs.
 
-## Stage status
+## CSV import
 
-Stage 1 is implemented in source, but it is not described as working until the
-GitHub Actions test/build result is shown in the stage report. Later stages
-will add the remaining features and their own APK/test reports.
+Open **CSV** in the app and choose a bank CSV through Android's file picker.
+The parser supports common Indian bank layouts with date, description/narration,
+amount, separate debit/credit columns, and Dr/Cr markers. It handles quoted
+Indian-grouped amounts and preserves UPI, IMPS, and NEFT narration text. Amounts
+remain integer paise and dates are displayed as `DD/MM/YYYY`.
+
+Every parsed row is shown for review. Possible duplicates are flagged, and rows
+can be excluded or removed before saving. The user chooses a category and must
+explicitly save the selected rows; no row is saved merely by opening a file.
+Invalid or ambiguous rows produce a row-number error instead of a guessed value.
+The Room schema is unchanged for this stage.
+
+### CSV phone test list (not yet run)
+
+1. Import a fake CSV containing Indian-grouped debit and credit amounts.
+2. Import separate Dr/Cr and UPI/IMPS/NEFT narration examples.
+3. Confirm duplicate warnings and exclude a row before saving.
+4. Save only the reviewed rows and check the ledger totals and category.
+5. Try an invalid row and confirm that no financial contents are logged.
+6. Install the CI-produced APK and repeat the import/review/save flow on a phone.
+
+## Stage status and verification
+
+CSV source and fake-data unit tests are present. CI runs the unit/Room tests,
+debug and signed-release APK builds, merged-manifest privacy checks, and
+`apksigner` verification when the four signing secrets are configured. The
+latest CI result and downloadable APK artifact are tracked in PR #3. Phone tests
+have not yet been run; no phone-test result or merge is claimed. Later stages
+will have their own PRs, tests, APK reports, and phone-test lists.
