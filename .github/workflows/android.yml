@@ -37,6 +37,28 @@ jobs:
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Inspect local model dependency privacy
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+
+          apk = Path("app/build/outputs/apk/debug/app-debug.apk")
+          needles = {
+              b"doCompletion: prompt": "native prompt log format",
+              b"launchCompletion: completion": "Kotlin completion parameter log",
+          }
+          with zipfile.ZipFile(apk) as archive:
+              for name in archive.namelist():
+                  data = archive.read(name)
+                  for needle, label in needles.items():
+                      if needle in data:
+                          print(f"MODEL_PRIVACY_REVIEW: {label} found in {name}")
+              print("MODEL_PRIVACY_REVIEW: packaged native libraries: " + ", ".join(
+                  name for name in archive.namelist() if name.endswith(".so")
+              ))
+          PY
+
       - name: Check merged manifest privacy
         run: python3 scripts/check_merged_manifest.py
 
