@@ -2,9 +2,9 @@
 
 A fresh, offline-first Android personal-finance app. The ledger contains INR/paise
 money handling, categories, monthly budgets, dashboard, and non-destructive Room
-migrations. The current stage adds reviewed CSV statement import. PDF import,
-optional local AI category suggestions, encrypted backup, and app lock remain
-separate later stages.
+migrations. Reviewed CSV statement import and an offline local-AI category
+suggestion stage are implemented; phone verification and PR review are still
+pending. PDF import, encrypted backup, and app lock remain separate later stages.
 
 ## Privacy and data rules
 
@@ -77,11 +77,44 @@ The Room schema is unchanged for this stage.
 5. Try an invalid row and confirm that no financial contents are logged.
 6. Install the CI-produced APK and repeat the import/review/save flow on a phone.
 
+## Local AI
+
+The bottom navigation is **Dashboard, Txns, Budgets, AI, CSV**. Category management
+is available from **Manage categories** on **Budgets**.
+
+The AI tab uses `dev.ffmpegkit-maintained:llama-android:0.1.1` for on-device GGUF
+inference. Its repository `LICENSE` is MIT (Jokobee, 2026), and its publishing
+configuration declares MIT; GitHub's API license metadata is `other`/`NOASSERTION`.
+The earlier rejected 0.5.3 candidate had conflicting Apache-2.0 publishing metadata
+and is not used. The pinned AAR and its merged app manifest are audited in CI.
+The audited merged permissions contain only the app-specific
+`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; there is no `INTERNET`, account,
+analytics, advertising, or network-state permission.
+
+Choose a GGUF with Android's document picker. The app takes persistable read
+access, revalidates a saved selection after process restart, and keeps the document
+at its original URI. It passes a read-only `/proc/self/fd/...` descriptor path to
+the native engine and never copies the model. The limit is 1 GiB. Load, Unload,
+Remove, and cooperative Cancel are available; cancellation cannot forcibly stop a
+native call in this wrapper. Missing, invalid, oversized, and cancelled selections
+are handled without disabling the rest of the app.
+
+The AI tab includes a display-only fake-transaction test with an existing-category
+result and elapsed time. CSV **Suggest categories** is enabled only when the model
+is loaded and ready. Suggestions use existing categories, one draft assignment per
+included row, and strict response validation. Users can override every draft;
+only the existing explicit Save button persists reviewed CSV rows. No transaction
+or prompt text is logged by app code.
+
+See [the phone test list](docs/local-ai-phone-tests.md). Phone tests have not yet
+been run, and this stage has not been merged.
+
 ## Stage status and verification
 
-CSV source and fake-data unit tests are present. CI runs the unit/Room tests,
+CSV source and fake-data unit tests are present, along with strict local-AI
+suggestion parser tests. CI runs unit/Room tests, the published-AAR privacy audit,
 debug and signed-release APK builds, merged-manifest privacy checks, and
-`apksigner` verification when the four signing secrets are configured. The
-latest CI result and downloadable APK artifact are tracked in PR #3. Phone tests
-have not yet been run; no phone-test result or merge is claimed. Later stages
-will have their own PRs, tests, APK reports, and phone-test lists.
+`apksigner` verification when the four signing secrets are configured. The latest
+result and downloadable APK artifact are on the local-AI pull request. Phone tests
+are pending; no phone-test result or merge is claimed. PDF import, encrypted
+backup, and app lock remain separate later stages.

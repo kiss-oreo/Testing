@@ -40,6 +40,18 @@ PROMPT_LOG_FORMATS = {
     b"launchCompletion: completion": "Kotlin completion parameter log",
     b"Prompt: %.100s": "truncated prompt log",
     b"prompt='%s'": "native prompt log",
+    # Signatures from the pinned llama.cpp tokenizer/batch implementation. These
+    # are content dumps when their debug guards are enabled; their presence is
+    # treated as a failed audit even though the reviewed wrapper does not enable
+    # those guards.
+    b"FF: (%ld %ld %ld) '%s'": "tokenizer raw-text debug log",
+    b"FL: (%ld %ld) '%s'": "tokenizer raw-text debug log",
+    b"FR: (%ld %ld) '%s'": "tokenizer raw-text debug log",
+    b"RR: (%ld %ld) '%s'": "tokenizer raw-text debug log",
+    b"TT: (%ld %ld %ld) '%s'": "tokenizer raw-text debug log",
+    b"Grammar triggered on token": "generated-token grammar log",
+    b"Grammar still awaiting trigger": "generated-token grammar log",
+    b"id = %6d (%16s)": "batch token-piece debug log",
 }
 
 

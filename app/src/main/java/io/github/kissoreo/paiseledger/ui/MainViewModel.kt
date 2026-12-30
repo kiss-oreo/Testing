@@ -8,6 +8,7 @@ import io.github.kissoreo.paiseledger.data.local.AppDatabase
 import io.github.kissoreo.paiseledger.data.local.CsvImportRepository
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileException
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileInspector
+import io.github.kissoreo.paiseledger.data.local.LocalModelFileMetadata
 import io.github.kissoreo.paiseledger.data.local.LocalModelManager
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
@@ -85,6 +86,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val csvImportRepository = CsvImportRepository(database)
     private val modelFileInspector = LocalModelFileInspector(application)
     private val modelManager = LocalModelManager(application)
+    private val modelPreferences = application.getSharedPreferences(
+        "local_model_selection",
+        android.content.Context.MODE_PRIVATE
+    )
 
     private val _searchQuery = MutableStateFlow("")
     private val _selectedMonth = MutableStateFlow(YearMonth.now())
@@ -130,6 +135,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = LedgerUiState()
     )
+
+    init {
+        val savedUri = modelPreferences.getString(MODEL_URI_KEY, null)
+        if (!savedUri.isNullOrBlank()) {
+            // Revalidate the saved document and its persistable grant. Never auto-load it.
+            selectModel(Uri.parse(savedUri))
+        }
+    }
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
@@ -425,6 +438,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         launchModelOperation {
             try {
                 val metadata = modelFileInspector.inspect(uri)
+                saveModelSelection(metadata)
                 _modelState.value = LocalModelUiState(
                     uri = metadata.uri,
                     fileName = metadata.displayName,
@@ -439,6 +453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     operation = null
                 )
             } catch (error: LocalModelFileException) {
+                clearModelSelection()
                 _modelState.value = LocalModelUiState(
                     uri = uri,
                     fileName = "Selected file",
@@ -447,6 +462,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     error = error.message ?: "Could not use the selected model."
                 )
             } catch (_: Throwable) {
+                clearModelSelection()
                 _modelState.value = LocalModelUiState(
                     uri = uri,
                     fileName = "Selected file",
@@ -498,6 +514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _message.value = "Model load cancelled."
             } catch (_: Throwable) {
                 withContext(NonCancellable) { modelManager.close() }
+                clearModelSelection()
                 _modelState.update {
                     it.copy(
                         status = LocalModelStatus.ERROR,
@@ -565,6 +582,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val selection = _modelState.value
         if (!selection.canRemove) return
         modelManager.close()
+        clearModelSelection()
         _modelState.value = LocalModelUiState()
         _fakeTestState.value = FakeTransactionTestState()
     }
@@ -718,6 +736,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun saveModelSelection(metadata: LocalModelFileMetadata) {
+        modelPreferences.edit()
+            .putString(MODEL_URI_KEY, metadata.uri.toString())
+            .putString(MODEL_NAME_KEY, metadata.displayName)
+            .putLong(MODEL_SIZE_KEY, metadata.sizeBytes)
+            .apply()
+    }
+
+    private fun clearModelSelection() {
+        modelPreferences.edit().clear().apply()
+    }
+
     private fun categoryChoices(): List<CategoryChoice> = uiState.value.categories.map {
         CategoryChoice(it.id, it.name)
     }
@@ -784,5 +814,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearMessage() {
         _message.value = null
+    }
+
+    private companion object {
+        const val MODEL_URI_KEY = "uri"
+        const val MODEL_NAME_KEY = "name"
+        const val MODEL_SIZE_KEY = "size"
     }
 }
