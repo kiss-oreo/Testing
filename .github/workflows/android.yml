@@ -32,24 +32,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit and Room migration tests
-        run: |
-          set +e
-          ./gradlew testDebugUnitTest --console=plain > "$RUNNER_TEMP/gradle-tests.log" 2>&1
-          status=$?
-          cat "$RUNNER_TEMP/gradle-tests.log"
-          if [ "$status" -ne 0 ]; then
-            python3 - "$RUNNER_TEMP/gradle-tests.log" <<'PY'
-          import re
-          import sys
-
-          lines = open(sys.argv[1], errors="replace").read().splitlines()
-          message = "\n".join(lines[-140:]) or "Gradle failed without output"
-          message = message[-16000:]
-          message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print("::error title=Gradle diagnostic::" + message)
-          PY
-          fi
-          exit "$status"
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
@@ -114,7 +97,7 @@ jobs:
         if: steps.signing.outputs.signing == 'ready'
         run: |
           test -f app/build/outputs/apk/release/app-release.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
 
       - name: Check release merged manifest privacy
         if: steps.signing.outputs.signing == 'ready'
