@@ -43,12 +43,8 @@ jobs:
           import sys
 
           lines = open(sys.argv[1], errors="replace").read().splitlines()
-          selected = [
-              line for line in lines
-              if re.search(r"could not|failed|failure|what went wrong|error|exception|resolve|repository", line, re.I)
-          ]
-          message = " | ".join(selected[-35:]) or "Gradle failed without a recognized diagnostic"
-          message = message[-12000:]
+          message = "\n".join(lines[-140:]) or "Gradle failed without output"
+          message = message[-16000:]
           message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print("::error title=Gradle diagnostic::" + message)
           PY
