@@ -38,8 +38,20 @@ jobs:
           status=$?
           cat "$RUNNER_TEMP/gradle-tests.log"
           if [ "$status" -ne 0 ]; then
-            echo "Gradle test failure diagnostic (last 100 lines):"
-            tail -n 100 "$RUNNER_TEMP/gradle-tests.log" | sed 's/^/::error::/'
+            python3 - "$RUNNER_TEMP/gradle-tests.log" <<'PY'
+          import re
+          import sys
+
+          lines = open(sys.argv[1], errors="replace").read().splitlines()
+          selected = [
+              line for line in lines
+              if re.search(r"could not|failed|failure|what went wrong|error|exception|resolve|repository", line, re.I)
+          ]
+          message = " | ".join(selected[-35:]) or "Gradle failed without a recognized diagnostic"
+          message = message[-12000:]
+          message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print("::error title=Gradle diagnostic::" + message)
+          PY
           fi
           exit "$status"
 
