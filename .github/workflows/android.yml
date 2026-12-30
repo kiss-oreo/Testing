@@ -32,7 +32,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit and Room migration tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --console=plain > "$RUNNER_TEMP/gradle-tests.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/gradle-tests.log"
+          if [ "$status" -ne 0 ]; then
+            echo "Gradle test failure diagnostic (last 100 lines):"
+            tail -n 100 "$RUNNER_TEMP/gradle-tests.log" | sed 's/^/::error::/'
+          fi
+          exit "$status"
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
