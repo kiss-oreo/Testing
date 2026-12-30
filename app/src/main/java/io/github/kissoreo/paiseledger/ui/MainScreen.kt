@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,14 +65,18 @@ fun MainScreen(
     viewModel: MainViewModel,
     state: LedgerUiState,
     csvState: CsvImportState,
+    modelState: LocalModelUiState,
+    fakeTestState: FakeTransactionTestState,
     message: String?,
-    onPickCsv: () -> Unit
+    onPickCsv: () -> Unit,
+    onPickModel: () -> Unit
 ) {
     var tabIndex by remember { mutableStateOf(0) }
     var showTransactionEditor by remember { mutableStateOf(false) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
     var pendingTransactionDelete by remember { mutableStateOf<TransactionEntity?>(null) }
     var pendingCategoryDelete by remember { mutableStateOf<CategoryEntity?>(null) }
+    var showCategoryManager by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     fun openAddTransaction() {
@@ -95,7 +100,7 @@ fun MainScreen(
         "Dashboard" to Icons.Filled.Home,
         "Txns" to Icons.Filled.List,
         "Budgets" to Icons.Filled.AccountBalanceWallet,
-        "Categories" to Icons.Filled.Category,
+        "AI" to Icons.Filled.Psychology,
         "CSV" to Icons.Filled.UploadFile
     )
 
@@ -145,23 +150,43 @@ fun MainScreen(
                     onEdit = ::openEditTransaction,
                     onDelete = { pendingTransactionDelete = it }
                 )
-                2 -> BudgetsScreen(
-                    state = state,
-                    onPreviousMonth = { viewModel.selectMonth(state.selectedMonth.minusMonths(1)) },
-                    onNextMonth = { viewModel.selectMonth(state.selectedMonth.plusMonths(1)) },
-                    onSaveBudget = viewModel::saveBudget,
-                    onDeleteBudget = viewModel::deleteBudget
-                )
-                3 -> CategoriesScreen(
-                    state = state,
-                    onAddCategory = viewModel::addCategory,
-                    onRenameCategory = viewModel::renameCategory,
-                    onDeleteCategory = { pendingCategoryDelete = it }
+                2 -> {
+                    if (showCategoryManager) {
+                        CategoriesScreen(
+                            state = state,
+                            onBack = { showCategoryManager = false },
+                            onAddCategory = viewModel::addCategory,
+                            onRenameCategory = viewModel::renameCategory,
+                            onDeleteCategory = { pendingCategoryDelete = it }
+                        )
+                    } else {
+                        BudgetsScreen(
+                            state = state,
+                            onPreviousMonth = { viewModel.selectMonth(state.selectedMonth.minusMonths(1)) },
+                            onNextMonth = { viewModel.selectMonth(state.selectedMonth.plusMonths(1)) },
+                            onSaveBudget = viewModel::saveBudget,
+                            onDeleteBudget = viewModel::deleteBudget,
+                            onManageCategories = { showCategoryManager = true }
+                        )
+                    }
+                }
+                3 -> AiScreen(
+                    model = modelState,
+                    fakeTest = fakeTestState,
+                    categories = state.categories,
+                    onPickModel = onPickModel,
+                    onRemoveModel = viewModel::removeModel,
+                    onLoadModel = viewModel::loadModel,
+                    onUnloadModel = viewModel::unloadModel,
+                    onCancel = viewModel::cancelModelOperation,
+                    onTestFake = viewModel::testFakeTransaction
                 )
                 4 -> CsvImportScreen(
                     state = csvState,
                     categories = state.categories,
+                    modelReady = modelState.isReady,
                     onPickFile = onPickCsv,
+                    onSuggestCategories = viewModel::suggestCsvCategories,
                     onToggle = viewModel::setCsvRowIncluded,
                     onRemove = viewModel::removeCsvRow,
                     onCategorySelected = viewModel::setCsvRowCategory,
@@ -335,7 +360,8 @@ private fun BudgetsScreen(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSaveBudget: (Long, YearMonth, Long) -> Unit,
-    onDeleteBudget: (BudgetEntity) -> Unit
+    onDeleteBudget: (BudgetEntity) -> Unit,
+    onManageCategories: () -> Unit
 ) {
     var amount by remember(state.selectedMonth) { mutableStateOf("") }
     var categoryId by remember(state.selectedMonth) { mutableStateOf(0L) }
@@ -349,6 +375,9 @@ private fun BudgetsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Budgets", style = MaterialTheme.typography.headlineMedium)
+        Button(onClick = onManageCategories, modifier = Modifier.fillMaxWidth()) {
+            Text("Manage categories")
+        }
         MonthSelector(state.selectedMonth, onPreviousMonth, onNextMonth)
         Text("Add or update a category budget", style = MaterialTheme.typography.titleMedium)
         CategoryPicker(
@@ -412,6 +441,7 @@ private fun BudgetsScreen(
 @Composable
 private fun CategoriesScreen(
     state: LedgerUiState,
+    onBack: (() -> Unit)? = null,
     onAddCategory: (String) -> Unit,
     onRenameCategory: (CategoryEntity, String) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit
@@ -428,7 +458,12 @@ private fun CategoriesScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Categories", style = MaterialTheme.typography.headlineMedium)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            onBack?.let {
+                TextButton(onClick = it) { Text("← Budgets") }
+            }
+            Text("Categories", style = MaterialTheme.typography.headlineMedium)
+        }
         Text("INR only. Amounts are stored as paise.")
         OutlinedTextField(
             value = name,

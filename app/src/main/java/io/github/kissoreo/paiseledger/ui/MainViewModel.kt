@@ -1,25 +1,40 @@
 package io.github.kissoreo.paiseledger.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kissoreo.paiseledger.data.local.AppDatabase
 import io.github.kissoreo.paiseledger.data.local.CsvImportRepository
+import io.github.kissoreo.paiseledger.data.local.LocalModelFileException
+import io.github.kissoreo.paiseledger.data.local.LocalModelFileInspector
+import io.github.kissoreo.paiseledger.data.local.LocalModelManager
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
+import io.github.kissoreo.paiseledger.domain.CategoryChoice
 import io.github.kissoreo.paiseledger.domain.CategoryRules
+import io.github.kissoreo.paiseledger.domain.CategorySuggestion
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionException
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionRules
 import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvDuplicates
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvParseException
 import io.github.kissoreo.paiseledger.domain.CsvParser
+import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
 import java.time.YearMonth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -67,14 +83,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val categoryDao = database.categoryDao()
     private val budgetDao = database.budgetDao()
     private val csvImportRepository = CsvImportRepository(database)
+    private val modelFileInspector = LocalModelFileInspector(application)
+    private val modelManager = LocalModelManager(application)
 
     private val _searchQuery = MutableStateFlow("")
     private val _selectedMonth = MutableStateFlow(YearMonth.now())
     private val _message = MutableStateFlow<String?>(null)
     private val _csvImport = MutableStateFlow(CsvImportState())
+    private val _modelState = MutableStateFlow(LocalModelUiState())
+    private val _fakeTestState = MutableStateFlow(FakeTransactionTestState())
+    private var modelOperation: Job? = null
 
     val message: StateFlow<String?> = _message.asStateFlow()
     val csvImportState: StateFlow<CsvImportState> = _csvImport.asStateFlow()
+    val modelState: StateFlow<LocalModelUiState> = _modelState.asStateFlow()
+    val fakeTestState: StateFlow<FakeTransactionTestState> = _fakeTestState.asStateFlow()
 
     val uiState: StateFlow<LedgerUiState> = combine(
         transactionDao.observeAll(),
@@ -379,6 +402,384 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    /** Selects a document without reading or copying the model into app storage. */
+    fun selectModel(uri: Uri) {
+        val previous = _modelState.value
+        if (previous.isBusy || previous.isLoaded) {
+            _modelState.update {
+                it.copy(error = "Unload or cancel the current model operation first.")
+            }
+            return
+        }
+        _modelState.update {
+            it.copy(
+                status = LocalModelStatus.LOADING,
+                isBusy = true,
+                isCancelling = false,
+                operation = "Opening model",
+                error = null
+            )
+        }
+        launchModelOperation {
+            try {
+                val metadata = modelFileInspector.inspect(uri)
+                _modelState.value = LocalModelUiState(
+                    uri = metadata.uri,
+                    fileName = metadata.displayName,
+                    sizeBytes = metadata.sizeBytes,
+                    status = LocalModelStatus.READY,
+                    selectionValid = true
+                )
+            } catch (_: CancellationException) {
+                _modelState.value = previous.copy(
+                    isBusy = false,
+                    isCancelling = false,
+                    operation = null
+                )
+            } catch (error: LocalModelFileException) {
+                _modelState.value = LocalModelUiState(
+                    uri = uri,
+                    fileName = "Selected file",
+                    status = LocalModelStatus.ERROR,
+                    selectionValid = false,
+                    error = error.message ?: "Could not use the selected model."
+                )
+            } catch (_: Throwable) {
+                _modelState.value = LocalModelUiState(
+                    uri = uri,
+                    fileName = "Selected file",
+                    status = LocalModelStatus.ERROR,
+                    selectionValid = false,
+                    error = "Could not read the selected model. Choose another file."
+                )
+            } finally {
+                modelOperation = null
+            }
+        }
+    }
+
+    fun loadModel() {
+        val selection = _modelState.value
+        val uri = selection.uri
+        if (uri == null || !selection.canLoad || !beginModelOperation("Loading model")) return
+
+        launchModelOperation {
+            try {
+                modelManager.load(uri)
+                currentCoroutineContext().ensureActive()
+                _modelState.update {
+                    it.copy(
+                        status = LocalModelStatus.READY,
+                        isLoaded = true,
+                        isBusy = false,
+                        isCancelling = false,
+                        operation = null,
+                        error = null
+                    )
+                }
+            } catch (_: CancellationException) {
+                withContext(NonCancellable) { modelManager.close() }
+                _modelState.update {
+                    it.copy(
+                        status = if (selection.selectionValid) {
+                            LocalModelStatus.READY
+                        } else {
+                            LocalModelStatus.NOT_SELECTED
+                        },
+                        isLoaded = false,
+                        isBusy = false,
+                        isCancelling = false,
+                        operation = null,
+                        error = null
+                    )
+                }
+                _message.value = "Model load cancelled."
+            } catch (_: Throwable) {
+                withContext(NonCancellable) { modelManager.close() }
+                _modelState.update {
+                    it.copy(
+                        status = LocalModelStatus.ERROR,
+                        selectionValid = false,
+                        isLoaded = false,
+                        isBusy = false,
+                        isCancelling = false,
+                        operation = null,
+                        error = "Could not load this model. Choose a valid GGUF or a smaller model."
+                    )
+                }
+            } finally {
+                modelOperation = null
+            }
+        }
+    }
+
+    fun unloadModel() {
+        val selection = _modelState.value
+        if (!selection.canUnload || !beginModelOperation("Unloading model")) return
+
+        launchModelOperation {
+            try {
+                modelManager.unload()
+                _modelState.update {
+                    it.copy(
+                        status = LocalModelStatus.READY,
+                        isLoaded = false,
+                        isBusy = false,
+                        isCancelling = false,
+                        operation = null,
+                        error = null
+                    )
+                }
+            } catch (_: CancellationException) {
+                // Unloading is deliberately not cancellable; finish the native cleanup.
+                withContext(NonCancellable) { modelManager.close() }
+                _modelState.update {
+                    it.copy(
+                        status = LocalModelStatus.READY,
+                        isLoaded = false,
+                        isBusy = false,
+                        isCancelling = false,
+                        operation = null,
+                        error = null
+                    )
+                }
+            } catch (_: Throwable) {
+                _modelState.update {
+                    it.copy(
+                        status = LocalModelStatus.ERROR,
+                        isBusy = false,
+                        isCancelling = false,
+                        operation = null,
+                        error = "Could not unload the model cleanly. Try again."
+                    )
+                }
+            } finally {
+                modelOperation = null
+            }
+        }
+    }
+
+    fun removeModel() {
+        val selection = _modelState.value
+        if (!selection.canRemove) return
+        modelManager.close()
+        _modelState.value = LocalModelUiState()
+        _fakeTestState.value = FakeTransactionTestState()
+    }
+
+    /** Requests cancellation of loading, CSV suggestion, or fake-transaction inference. */
+    fun cancelModelOperation() {
+        val state = _modelState.value
+        if (!state.canCancel || state.operation == "Unloading model") return
+        _modelState.update { it.copy(isCancelling = true, error = null) }
+        modelOperation?.cancel()
+        _message.value = "Cancellation requested. No review rows will be changed."
+    }
+
+    /** Drafts suggestions for included CSV rows; it never calls the save repository. */
+    fun suggestCsvCategories() {
+        val model = _modelState.value
+        val review = _csvImport.value
+        if (!model.isReady || review.isSuggesting || review.isSaving) return
+        val rows = review.rows.filter { it.included }
+        if (rows.isEmpty()) {
+            _csvImport.update {
+                it.copy(suggestionError = "Select at least one row to suggest categories.")
+            }
+            return
+        }
+        val categories = categoryChoices()
+        if (categories.isEmpty()) {
+            _csvImport.update {
+                it.copy(suggestionError = "Add an existing category on Budgets first.")
+            }
+            return
+        }
+        if (!beginModelOperation("Suggesting categories")) return
+        _csvImport.update {
+            it.copy(isSuggesting = true, suggestionError = null, suggestionMessage = null)
+        }
+
+        launchModelOperation {
+            try {
+                val suggestions = inferCategories(rows, categories)
+                currentCoroutineContext().ensureActive()
+                _csvImport.update { current ->
+                    current.copy(
+                        rows = CategorySuggestionRules.applySuggestions(current.rows, suggestions),
+                        isSuggesting = false,
+                        suggestionError = null,
+                        suggestionMessage = "Draft suggestions applied to ${suggestions.size} row(s). " +
+                            "Review or override them before saving."
+                    )
+                }
+                finishInference()
+            } catch (_: CancellationException) {
+                _csvImport.update {
+                    it.copy(
+                        isSuggesting = false,
+                        suggestionError = "Suggestion cancelled. No rows were changed.",
+                        suggestionMessage = null
+                    )
+                }
+                finishInference()
+            } catch (_: CategorySuggestionException) {
+                _csvImport.update {
+                    it.copy(
+                        isSuggesting = false,
+                        suggestionError = "The model response was not usable. No rows were changed.",
+                        suggestionMessage = null
+                    )
+                }
+                finishInference()
+            } catch (_: Throwable) {
+                _csvImport.update {
+                    it.copy(
+                        isSuggesting = false,
+                        suggestionError = "The on-device suggestion failed. No rows were changed.",
+                        suggestionMessage = null
+                    )
+                }
+                finishInference()
+            } finally {
+                modelOperation = null
+            }
+        }
+    }
+
+    /** Runs a display-only fake transaction through the same strict category protocol. */
+    fun testFakeTransaction(description: String) {
+        val model = _modelState.value
+        val test = _fakeTestState.value
+        if (!model.isReady || test.isRunning) return
+        if (description.isBlank()) {
+            _fakeTestState.update { it.copy(error = "Enter a fake transaction description.") }
+            return
+        }
+        val categories = categoryChoices()
+        if (categories.isEmpty()) {
+            _fakeTestState.update { it.copy(error = "Add an existing category on Budgets first.") }
+            return
+        }
+        val row = CsvReviewRow(
+            rowNumber = 1,
+            transaction = CsvTransaction(
+                amountPaise = 100_000L,
+                kind = TransactionKind.EXPENSE,
+                description = description.trim(),
+                occurredOn = LocalDate.now()
+            )
+        )
+        if (!beginModelOperation("Testing fake transaction")) return
+        _fakeTestState.update {
+            it.copy(isRunning = true, suggestedCategory = null, elapsedMillis = null, error = null)
+        }
+
+        launchModelOperation {
+            val startedAt = System.nanoTime()
+            try {
+                val suggestions = inferCategories(listOf(row), categories)
+                currentCoroutineContext().ensureActive()
+                val categoryId = suggestions.single().categoryId
+                val categoryName = categories.first { it.id == categoryId }.name
+                val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000L
+                _fakeTestState.update {
+                    it.copy(
+                        isRunning = false,
+                        suggestedCategory = categoryName,
+                        elapsedMillis = elapsedMillis,
+                        error = null
+                    )
+                }
+                finishInference()
+            } catch (_: CancellationException) {
+                _fakeTestState.update {
+                    it.copy(isRunning = false, error = "Test cancelled. Nothing was saved.")
+                }
+                finishInference()
+            } catch (_: CategorySuggestionException) {
+                _fakeTestState.update {
+                    it.copy(
+                        isRunning = false,
+                        error = "The model did not return a usable existing category."
+                    )
+                }
+                finishInference()
+            } catch (_: Throwable) {
+                _fakeTestState.update {
+                    it.copy(isRunning = false, error = "The on-device test failed. Try again.")
+                }
+                finishInference()
+            } finally {
+                modelOperation = null
+            }
+        }
+    }
+
+    private fun categoryChoices(): List<CategoryChoice> = uiState.value.categories.map {
+        CategoryChoice(it.id, it.name)
+    }
+
+    private suspend fun inferCategories(
+        rows: List<CsvReviewRow>,
+        categories: List<CategoryChoice>
+    ): List<CategorySuggestion> {
+        val result = mutableListOf<CategorySuggestion>()
+        rows.chunked(CategorySuggestionRules.ROWS_PER_PROMPT).forEach { batch ->
+            currentCoroutineContext().ensureActive()
+            val response = modelManager.complete(
+                CategorySuggestionRules.prompt(batch, categories)
+            )
+            currentCoroutineContext().ensureActive()
+            result += CategorySuggestionRules.parse(response, batch, categories)
+        }
+        return result
+    }
+
+    private fun beginModelOperation(operation: String): Boolean {
+        if (_modelState.value.isBusy) return false
+        _modelState.update {
+            it.copy(
+                status = LocalModelStatus.LOADING,
+                isBusy = true,
+                isCancelling = false,
+                operation = operation,
+                error = null
+            )
+        }
+        return true
+    }
+
+    private fun finishInference() {
+        _modelState.update {
+            it.copy(
+                status = LocalModelStatus.READY,
+                isBusy = false,
+                isCancelling = false,
+                operation = null,
+                error = null
+            )
+        }
+    }
+
+    private fun launchModelOperation(block: suspend () -> Unit) {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) { block() }
+        modelOperation = job
+        job.start()
+    }
+
+    override fun onCleared() {
+        val operation = modelOperation
+        if (operation == null || operation.isCompleted) {
+            modelManager.close()
+        } else {
+            // The native wrapper cannot be forcibly stopped. Wait for its completion
+            // before releasing the model, avoiding a use-after-free during teardown.
+            operation.invokeOnCompletion { modelManager.close() }
+        }
+        super.onCleared()
     }
 
     fun clearMessage() {

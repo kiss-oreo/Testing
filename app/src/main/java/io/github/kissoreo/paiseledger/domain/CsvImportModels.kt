@@ -30,8 +30,11 @@ data class CsvReviewRow(
 data class CsvImportState(
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
+    val isSuggesting: Boolean = false,
     val rows: List<CsvReviewRow> = emptyList(),
-    val error: String? = null
+    val error: String? = null,
+    val suggestionError: String? = null,
+    val suggestionMessage: String? = null
 )
 
 /** Flags possible duplicates without deleting or changing any transaction. */

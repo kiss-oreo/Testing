@@ -43,7 +43,9 @@ import io.github.kissoreo.paiseledger.domain.TransactionKind
 fun CsvImportScreen(
     state: CsvImportState,
     categories: List<CategoryEntity>,
+    modelReady: Boolean,
     onPickFile: () -> Unit,
+    onSuggestCategories: () -> Unit,
     onToggle: (Int, Boolean) -> Unit,
     onRemove: (Int) -> Unit,
     onCategorySelected: (Int, Long?) -> Unit,
@@ -77,24 +79,36 @@ fun CsvImportScreen(
         item {
             Button(
                 onClick = onPickFile,
-                enabled = !state.isLoading && !state.isSaving,
+                enabled = !state.isLoading && !state.isSaving && !state.isSuggesting,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another file")
             }
         }
-        if (state.isLoading || state.isSaving) {
+        if (state.isLoading || state.isSaving || state.isSuggesting) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.size(8.dp))
-                    Text(if (state.isSaving) "Saving reviewed rows…" else "Reading CSV…")
+                    Text(
+                        when {
+                            state.isSaving -> "Saving reviewed rows…"
+                            state.isSuggesting -> "Suggesting categories on device…"
+                            else -> "Reading CSV…"
+                        }
+                    )
                 }
             }
         }
         val importError = state.error
         if (importError != null) {
             item { Text(importError, color = MaterialTheme.colorScheme.error) }
+        }
+        state.suggestionError?.let {
+            item { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+        state.suggestionMessage?.let {
+            item { Text(it, color = MaterialTheme.colorScheme.primary) }
         }
 
         if (state.rows.isNotEmpty()) {
@@ -117,7 +131,7 @@ fun CsvImportScreen(
                 CsvReviewCard(
                     row = row,
                     categories = categories,
-                    enabled = !state.isSaving,
+                    enabled = !state.isSaving && !state.isSuggesting,
                     onToggle = { onToggle(row.rowNumber, it) },
                     onRemove = { onRemove(row.rowNumber) },
                     onCategorySelected = { categoryId ->
@@ -135,7 +149,7 @@ fun CsvImportScreen(
                     selectedId = applyCategoryId,
                     onSelected = { applyCategoryId = it },
                     placeholder = "Choose category for all selected rows",
-                    enabled = !state.isSaving
+                    enabled = !state.isSaving && !state.isSuggesting
                 )
             }
             item {
@@ -144,7 +158,8 @@ fun CsvImportScreen(
                         val categoryId = applyCategoryId
                         if (categoryId != null) onApplyCategoryToSelected(categoryId)
                     },
-                    enabled = applyCategoryId != null && includedCount > 0 && !state.isSaving,
+                    enabled = applyCategoryId != null && includedCount > 0 &&
+                        !state.isSaving && !state.isSuggesting,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Apply to all selected rows")
@@ -153,7 +168,28 @@ fun CsvImportScreen(
             item {
                 Text("Selected rows means Included. You can override any row's category afterwards.")
             }
-            item { Text("No category is assigned automatically.") }
+            item {
+                Text("Suggestions are drafts only. You can override any row afterwards.")
+            }
+            item {
+                Button(
+                    onClick = onSuggestCategories,
+                    enabled = modelReady && includedCount > 0 &&
+                        !state.isSaving && !state.isSuggesting,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Suggest categories")
+                }
+            }
+            item {
+                Text(
+                    if (modelReady) {
+                        "Uses only categories already in your ledger; nothing saves automatically."
+                    } else {
+                        "Load a model on the AI tab to enable suggestions."
+                    }
+                )
+            }
 
             item {
                 Text(
@@ -169,7 +205,7 @@ fun CsvImportScreen(
                         newCategoryError = null
                     },
                     label = { Text("New category") },
-                    enabled = !state.isSaving,
+                    enabled = !state.isSaving && !state.isSuggesting,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -190,7 +226,7 @@ fun CsvImportScreen(
                             newCategoryError = null
                         }
                     },
-                    enabled = !state.isSaving,
+                    enabled = !state.isSaving && !state.isSuggesting,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Add category")
@@ -199,14 +235,15 @@ fun CsvImportScreen(
             item {
                 Button(
                     onClick = onSave,
-                    enabled = includedCount > 0 && missingCategoryRows.isEmpty() && !state.isSaving,
+                    enabled = includedCount > 0 && missingCategoryRows.isEmpty() &&
+                        !state.isSaving && !state.isSuggesting,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save $includedCount reviewed row${if (includedCount == 1) "" else "s"}")
                 }
             }
             item {
-                TextButton(onClick = onClear, enabled = !state.isSaving) {
+                TextButton(onClick = onClear, enabled = !state.isSaving && !state.isSuggesting) {
                     Text("Clear review")
                 }
             }
