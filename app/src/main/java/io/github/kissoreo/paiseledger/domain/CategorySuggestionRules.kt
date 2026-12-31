@@ -147,7 +147,7 @@ object CategorySuggestionRules {
     fun grammar(categories: List<CategoryChoice>): String {
         validateCategories(categories)
         val alternatives = (categories.map { categoryPattern(it.name) } +
-            categoryPattern(CategoryChoice(0L, "Unsure")))
+            categoryPattern("Unsure"))
             .distinct()
             .joinToString(" | ")
         val doubleQuote = grammarLiteral("\"")
