@@ -167,28 +167,33 @@ object CategorySuggestionRules {
     private fun harmlessForms(response: String): Set<String> {
         val trimmed = response.trim()
         val forms = linkedSetOf<String>()
+        forms += trimmed
 
-        // Remove at most one stop outside the complete reply, then at most one
-        // matching quote pair, then at most one stop inside that pair. This
-        // accepts "Food". and "Food." without repeatedly stripping "Food..".
-        val outerVariants = mutableListOf(trimmed)
-        if (trimmed.endsWith(".")) {
-            outerVariants += trimmed.dropLast(1).trim()
+        // Remove at most one stop outside the complete reply. For a quoted
+        // reply, remove one matching quote pair and at most one inner stop.
+        // A bare reply never goes through both steps, so "Food.." cannot
+        // repeatedly normalize to "Food".
+        val withoutOuterStop = if (trimmed.endsWith(".")) {
+            trimmed.dropLast(1).trim()
+        } else {
+            trimmed
         }
-        for (outer in outerVariants) {
-            val quotedVariants = mutableListOf(outer)
-            for (quote in quotes) {
-                if (outer.length >= 2 && outer.first() == quote && outer.last() == quote) {
-                    quotedVariants += outer.substring(1, outer.length - 1).trim()
-                }
+        var quotedInner: String? = null
+        for (quote in quotes) {
+            if (withoutOuterStop.length >= 2 &&
+                withoutOuterStop.first() == quote && withoutOuterStop.last() == quote
+            ) {
+                quotedInner = withoutOuterStop.substring(1, withoutOuterStop.length - 1).trim()
+                break
             }
-            for (quoted in quotedVariants) {
-                forms += quoted
-                forms += quoted.trim()
-                if (quoted.endsWith(".")) {
-                    forms += quoted.dropLast(1).trim()
-                }
+        }
+        if (quotedInner != null) {
+            forms += quotedInner
+            if (quotedInner.endsWith(".")) {
+                forms += quotedInner.dropLast(1).trim()
             }
+        } else {
+            forms += withoutOuterStop
         }
         return forms
     }
