@@ -15,6 +15,7 @@ import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
+import io.github.kissoreo.paiseledger.domain.CategoryHistory
 import io.github.kissoreo.paiseledger.domain.CategoryRules
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionException
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionInference
@@ -25,7 +26,9 @@ import io.github.kissoreo.paiseledger.domain.CsvDuplicates
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvParseException
 import io.github.kissoreo.paiseledger.domain.CsvParser
+import io.github.kissoreo.paiseledger.domain.CsvReviewEditException
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
+import io.github.kissoreo.paiseledger.domain.CsvReviewRules
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.TransactionKind
@@ -104,6 +107,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _modelState = MutableStateFlow(LocalModelUiState())
     private val _fakeTestState = MutableStateFlow(FakeTransactionTestState())
     private var modelOperation: Job? = null
+    private var csvExistingTransactions: List<CsvTransaction> = emptyList()
 
     val message: StateFlow<String?> = _message.asStateFlow()
     val csvImportState: StateFlow<CsvImportState> = _csvImport.asStateFlow()
@@ -318,6 +322,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         occurredOn = transaction.occurredOn
                     )
                 }
+                csvExistingTransactions = existing
                 _csvImport.value = CsvImportState(
                     rows = CsvDuplicates.mark(parsed, existing)
                 )
@@ -349,6 +354,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rows = CsvCategoryRules.assign(_csvImport.value.rows, rowNumber, categoryId),
             error = null
         )
+    }
+
+    /** Applies a reviewed edit in memory and returns a safe validation message, if any. */
+    fun updateCsvRow(
+        rowNumber: Int,
+        amountText: String,
+        kind: TransactionKind,
+        dateText: String,
+        description: String,
+        categoryId: Long?,
+        included: Boolean
+    ): String? {
+        val current = _csvImport.value
+        val row = current.rows.firstOrNull { it.rowNumber == rowNumber }
+            ?: return "This review row is no longer available."
+        return try {
+            val edited = CsvReviewRules.update(
+                row = row,
+                amountText = amountText,
+                kind = kind,
+                dateText = dateText,
+                description = description
+            ).copy(categoryId = categoryId, included = included)
+            val rows = current.rows.map { if (it.rowNumber == rowNumber) edited else it }
+            _csvImport.value = current.copy(
+                rows = CsvDuplicates.recheck(rows, csvExistingTransactions),
+                error = null,
+                suggestionError = null,
+                suggestionMessage = null
+            )
+            null
+        } catch (error: CsvReviewEditException) {
+            error.message ?: "Check this review row and try again."
+        }
     }
 
     fun applyCsvCategoryToSelected(categoryId: Long) {
@@ -389,13 +428,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeCsvRow(rowNumber: Int) {
-        _csvImport.value = _csvImport.value.copy(
-            rows = _csvImport.value.rows.filterNot { it.rowNumber == rowNumber },
+        val current = _csvImport.value
+        _csvImport.value = current.copy(
+            rows = CsvDuplicates.recheck(
+                current.rows.filterNot { it.rowNumber == rowNumber },
+                csvExistingTransactions
+            ),
             error = null
         )
     }
 
     fun clearCsvImport() {
+        csvExistingTransactions = emptyList()
         _csvImport.value = CsvImportState()
     }
 
@@ -411,6 +455,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         error = result.error
                     )
                 } else {
+                    csvExistingTransactions = emptyList()
                     _csvImport.value = CsvImportState()
                     _message.value = "Imported ${result.insertedCount} transaction(s)."
                 }
@@ -438,8 +483,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isBusy = true,
                 isCancelling = false,
                 operation = "Opening model",
-                error = null,
-                diagnostic = null
+                error = null
             )
         }
         launchModelOperation {
@@ -499,8 +543,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = null,
-                        diagnostic = modelManager.diagnostic
+                        error = null
                     )
                 }
             } catch (_: CancellationException) {
@@ -516,8 +559,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = null,
-                        diagnostic = modelManager.diagnostic
+                        error = null
                     )
                 }
                 _message.value = "Model load cancelled."
@@ -532,8 +574,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = modelErrorMessage(error),
-                        diagnostic = modelManager.diagnostic
+                        error = modelErrorMessage(error)
                     )
                 }
             } finally {
@@ -610,7 +651,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun suggestCsvCategories() {
         val model = _modelState.value
         val review = _csvImport.value
-        if (!model.isReady || review.isSuggesting || review.isSaving) return
+        if (review.isSuggesting || review.isSaving || model.isBusy) return
+        val modelAvailable = model.isReady
         val rows = review.rows.filter { it.included }
         if (rows.isEmpty()) {
             _csvImport.update {
@@ -625,24 +667,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (!beginModelOperation("Suggesting categories")) return
+        if (modelAvailable && !beginModelOperation("Suggesting categories")) return
         _csvImport.update {
             it.copy(isSuggesting = true, suggestionError = null, suggestionMessage = null)
         }
 
         launchModelOperation {
             try {
-                val result = inferCategories(rows, categories)
+                val currentCategories = categoryDao.observeAll().first().map {
+                    CategoryChoice(it.id, it.name)
+                }
+                if (currentCategories.isEmpty()) {
+                    throw CategorySuggestionException("No categories are available")
+                }
+                val savedHistory = transactionDao.observeAll().first().map {
+                    CategoryHistory(it.description, it.categoryId)
+                }
+                val reviewHistory = review.rows.mapNotNull { row ->
+                    row.categoryId?.let { categoryId ->
+                        CategoryHistory(row.transaction.description, categoryId)
+                    }
+                }
+                val result = inferCategories(
+                    rows,
+                    currentCategories,
+                    savedHistory + reviewHistory,
+                    modelAvailable = modelAvailable
+                )
                 currentCoroutineContext().ensureActive()
                 _csvImport.update { current ->
                     val applied = result.suggestions.size
+                    val unsure = result.unsureCount
                     val message = when {
                         applied == 0 -> null
-                        result.failedCount == 0 ->
+                        !modelAvailable && result.failedCount > 0 ->
+                            "Deterministic drafts applied to $applied row(s); " +
+                                "${result.failedCount} row(s) need a loaded model. " +
+                                "Review or override them before saving."
+                        result.failedCount == 0 && unsure == 0 ->
                             "Draft suggestions applied to $applied row(s). " +
                                 "Review or override them before saving."
-                        else ->
+                        result.failedCount == 0 ->
+                            "Draft suggestions applied to $applied row(s); $unsure marked Unsure. " +
+                                "Choose categories before saving those rows."
+                        unsure == 0 ->
                             "Draft suggestions applied to $applied row(s); " +
+                                "${result.failedCount} row(s) could not be suggested. " +
+                                "Review or override them before saving."
+                        else ->
+                            "Draft suggestions applied to $applied row(s); $unsure marked Unsure; " +
                                 "${result.failedCount} row(s) could not be suggested. " +
                                 "Review or override them before saving."
                     }
@@ -652,10 +725,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             result.suggestions
                         ),
                         isSuggesting = false,
-                        suggestionError = if (applied == 0) {
-                            "The model response was not usable for any row. No rows were changed."
-                        } else {
-                            null
+                        suggestionError = when {
+                            applied != 0 -> null
+                            !modelAvailable ->
+                                "No deterministic match. Load a model on the AI tab for the remaining rows. No rows were changed."
+                            else -> "The model response was not usable for any row. No rows were changed."
                         },
                         suggestionMessage = message
                     )
@@ -722,18 +796,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isRunning = true,
                 suggestedCategory = null,
-                elapsedMillis = null,
-                error = null,
-                rawReply = null
+                error = null
             )
         }
 
         launchModelOperation {
-            val startedAt = System.nanoTime()
             try {
-                val result = inferCategories(listOf(row), categories) { _, reply ->
-                    _fakeTestState.update { it.copy(rawReply = reply) }
+                val currentCategories = categoryDao.observeAll().first().map {
+                    CategoryChoice(it.id, it.name)
                 }
+                if (currentCategories.isEmpty()) {
+                    throw CategorySuggestionException("No categories are available")
+                }
+                val history = transactionDao.observeAll().first().map {
+                    CategoryHistory(it.description, it.categoryId)
+                }
+                val result = inferCategories(listOf(row), currentCategories, history)
                 currentCoroutineContext().ensureActive()
                 val suggestion = result.suggestions.singleOrNull()
                 if (suggestion == null) {
@@ -741,18 +819,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isRunning = false,
                             suggestedCategory = null,
-                            elapsedMillis = null,
-                            error = "The model did not return a usable existing category."
+                            error = "The model did not return a usable existing category or Unsure."
                         )
                     }
                 } else {
-                    val categoryName = categories.first { it.id == suggestion.categoryId }.name
-                    val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000L
+                    val categoryName = if (suggestion.unsure) {
+                        "Unsure"
+                    } else {
+                        currentCategories.first { it.id == suggestion.categoryId }.name
+                    }
                     _fakeTestState.update {
                         it.copy(
                             isRunning = false,
                             suggestedCategory = categoryName,
-                            elapsedMillis = elapsedMillis,
                             error = null
                         )
                     }
@@ -813,8 +892,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun inferCategories(
         rows: List<CsvReviewRow>,
         categories: List<CategoryChoice>,
-        onReply: (rowNumber: Int, reply: String) -> Unit = { _, _ -> }
-    ): CategorySuggestionResult = categoryInference.run(rows, categories, onReply)
+        history: List<CategoryHistory> = emptyList(),
+        modelAvailable: Boolean = true
+    ): CategorySuggestionResult = categoryInference.run(rows, categories, history, modelAvailable)
 
     private fun beginModelOperation(operation: String): Boolean {
         if (_modelState.value.isBusy) return false
@@ -831,6 +911,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun finishInference() {
+        // Local-only suggestions do not own a model operation.
+        if (!_modelState.value.isBusy) return
         _modelState.update {
             it.copy(
                 status = LocalModelStatus.READY,

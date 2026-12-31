@@ -19,8 +19,7 @@ data class LocalModelUiState(
     val isBusy: Boolean = false,
     val isCancelling: Boolean = false,
     val operation: String? = null,
-    val error: String? = null,
-    val diagnostic: String? = null
+    val error: String? = null
 ) {
     val canLoad: Boolean
         get() = uri != null && selectionValid && !isLoaded && !isBusy
@@ -41,8 +40,5 @@ data class LocalModelUiState(
 data class FakeTransactionTestState(
     val isRunning: Boolean = false,
     val suggestedCategory: String? = null,
-    val elapsedMillis: Long? = null,
-    val error: String? = null,
-    /** Raw reply is displayed only in the AI fake-transaction test card. */
-    val rawReply: String? = null
+    val error: String? = null
 )

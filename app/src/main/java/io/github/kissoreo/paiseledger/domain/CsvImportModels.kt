@@ -59,6 +59,15 @@ object CsvDuplicates {
         }
     }
 
+    /** Rechecks warnings after an edit while preserving the reviewed inclusion choice. */
+    fun recheck(
+        rows: List<CsvReviewRow>,
+        existing: List<CsvTransaction>
+    ): List<CsvReviewRow> {
+        val marked = mark(rows, existing)
+        return rows.mapIndexed { index, row -> row.copy(duplicate = marked[index].duplicate) }
+    }
+
     private fun key(transaction: CsvTransaction): Key = Key(
         occurredOn = transaction.occurredOn,
         amountPaise = transaction.amountPaise,

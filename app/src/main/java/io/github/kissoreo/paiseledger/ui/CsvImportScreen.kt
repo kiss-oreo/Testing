@@ -1,5 +1,6 @@
 package io.github.kissoreo.paiseledger.ui
 
+import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,14 +34,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
+import io.github.kissoreo.paiseledger.domain.CsvReviewRules
 import io.github.kissoreo.paiseledger.domain.InrMoney
 import io.github.kissoreo.paiseledger.domain.LedgerDates
 import io.github.kissoreo.paiseledger.domain.TransactionKind
+import java.time.LocalDate
+
+typealias CsvReviewEditHandler = (
+    Int, String, TransactionKind, String, String, Long?, Boolean
+) -> String?
 
 @Composable
 fun CsvImportScreen(
@@ -47,6 +58,7 @@ fun CsvImportScreen(
     onPickFile: () -> Unit,
     onSuggestCategories: () -> Unit,
     onToggle: (Int, Boolean) -> Unit,
+    onEdit: CsvReviewEditHandler,
     onRemove: (Int) -> Unit,
     onCategorySelected: (Int, Long?) -> Unit,
     onApplyCategoryToSelected: (Long) -> Unit,
@@ -57,14 +69,17 @@ fun CsvImportScreen(
     var applyCategoryId by remember { mutableStateOf<Long?>(null) }
     var newCategoryName by remember { mutableStateOf("") }
     var newCategoryError by remember { mutableStateOf<String?>(null) }
+    var editingRow by remember { mutableStateOf<CsvReviewRow?>(null) }
     val includedCount = state.rows.count { it.included }
     val missingCategoryRows = CsvCategoryRules.missingCategoryRows(state.rows)
+    val invalidRows = CsvReviewRules.invalidRows(state.rows)
 
     LaunchedEffect(state.isLoading) {
         if (state.isLoading) {
             applyCategoryId = null
             newCategoryName = ""
             newCategoryError = null
+            editingRow = null
         }
     }
 
@@ -127,12 +142,21 @@ fun CsvImportScreen(
                     )
                 }
             }
+            if (invalidRows.isNotEmpty()) {
+                item {
+                    Text(
+                        "Positive amount and description needed for row(s): ${invalidRows.joinToString()}",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
             items(state.rows, key = { it.rowNumber }) { row ->
                 CsvReviewCard(
                     row = row,
                     categories = categories,
                     enabled = !state.isSaving && !state.isSuggesting,
                     onToggle = { onToggle(row.rowNumber, it) },
+                    onEdit = { editingRow = row },
                     onRemove = { onRemove(row.rowNumber) },
                     onCategorySelected = { categoryId ->
                         onCategorySelected(row.rowNumber, categoryId)
@@ -149,7 +173,8 @@ fun CsvImportScreen(
                     selectedId = applyCategoryId,
                     onSelected = { applyCategoryId = it },
                     placeholder = "Choose category for all selected rows",
-                    enabled = !state.isSaving && !state.isSuggesting
+                    enabled = !state.isSaving && !state.isSuggesting,
+                    allowUnsure = false
                 )
             }
             item {
@@ -174,7 +199,7 @@ fun CsvImportScreen(
             item {
                 Button(
                     onClick = onSuggestCategories,
-                    enabled = modelReady && includedCount > 0 &&
+                    enabled = includedCount > 0 &&
                         !state.isSaving && !state.isSuggesting,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -184,9 +209,9 @@ fun CsvImportScreen(
             item {
                 Text(
                     if (modelReady) {
-                        "Uses only categories already in your ledger; nothing saves automatically."
+                        "Uses history and keywords first, then only existing categories; nothing saves automatically."
                     } else {
-                        "Load a model on the AI tab to enable suggestions."
+                        "History and keyword drafts work now. Load a model on the AI tab for unresolved rows."
                     }
                 )
             }
@@ -236,7 +261,7 @@ fun CsvImportScreen(
                 Button(
                     onClick = onSave,
                     enabled = includedCount > 0 && missingCategoryRows.isEmpty() &&
-                        !state.isSaving && !state.isSuggesting,
+                        invalidRows.isEmpty() && !state.isSaving && !state.isSuggesting,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save $includedCount reviewed row${if (includedCount == 1) "" else "s"}")
@@ -256,6 +281,137 @@ fun CsvImportScreen(
             }
         }
     }
+
+    val activeEditingRow = editingRow?.let { draft ->
+        state.rows.firstOrNull { it.rowNumber == draft.rowNumber }
+    }
+    activeEditingRow?.let { row ->
+        CsvReviewEditorDialog(
+            row = row,
+            categories = categories,
+            onDismiss = { editingRow = null },
+            onSave = onEdit
+        )
+    }
+}
+
+@Composable
+private fun CsvReviewEditorDialog(
+    row: CsvReviewRow,
+    categories: List<CategoryEntity>,
+    onDismiss: () -> Unit,
+    onSave: CsvReviewEditHandler
+) {
+    val context = LocalContext.current
+    var amount by remember(row.rowNumber) {
+        mutableStateOf(InrMoney.format(row.transaction.amountPaise))
+    }
+    var kind by remember(row.rowNumber) { mutableStateOf(row.transaction.kind) }
+    var date by remember(row.rowNumber) { mutableStateOf(row.transaction.occurredOn) }
+    var dateText by remember(row.rowNumber) {
+        mutableStateOf(LedgerDates.format(row.transaction.occurredOn))
+    }
+    var description by remember(row.rowNumber) {
+        mutableStateOf(row.transaction.description)
+    }
+    var categoryId by remember(row.rowNumber) { mutableStateOf(row.categoryId) }
+    var included by remember(row.rowNumber) { mutableStateOf(row.included) }
+    var error by remember(row.rowNumber) { mutableStateOf<String?>(null) }
+
+    fun showDatePicker() {
+        DatePickerDialog(
+            context,
+            { _, year, month, dayOfMonth ->
+                val selected = LocalDate.of(year, month + 1, dayOfMonth)
+                date = selected
+                dateText = LedgerDates.format(selected)
+            },
+            date.year,
+            date.monthValue - 1,
+            date.dayOfMonth
+        ).show()
+    }
+
+    fun save() {
+        val validationError = onSave(
+            row.rowNumber,
+            amount,
+            kind,
+            dateText,
+            description,
+            categoryId,
+            included
+        )
+        if (validationError == null) onDismiss() else error = validationError
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit review row ${row.rowNumber}") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = it; error = null },
+                    label = { Text("Amount (INR)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(TransactionKind.EXPENSE, TransactionKind.INCOME).forEach { item ->
+                        FilterChip(
+                            selected = kind == item,
+                            onClick = { kind = item },
+                            label = {
+                                Text(if (item == TransactionKind.INCOME) "Income" else "Expense")
+                            }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = dateText,
+                    onValueChange = { dateText = it; error = null },
+                    label = { Text("Date (DD/MM/YYYY)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        TextButton(onClick = ::showDatePicker) { Text("Pick") }
+                    }
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it; error = null },
+                    label = { Text("Description") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                CsvCategoryPicker(
+                    categories = categories,
+                    selectedId = categoryId,
+                    onSelected = { categoryId = it; error = null },
+                    placeholder = "Unsure",
+                    allowUnsure = true
+                )
+                FilterChip(
+                    selected = included,
+                    onClick = { included = !included },
+                    label = { Text(if (included) "Included" else "Excluded") }
+                )
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = ::save) { Text("Apply review edit") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -264,6 +420,7 @@ private fun CsvReviewCard(
     categories: List<CategoryEntity>,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit,
     onRemove: () -> Unit,
     onCategorySelected: (Long?) -> Unit
 ) {
@@ -295,7 +452,7 @@ private fun CsvReviewCard(
                 categories = categories,
                 selectedId = row.categoryId,
                 onSelected = onCategorySelected,
-                placeholder = "Category needed",
+                placeholder = "Unsure",
                 enabled = enabled
             )
             if (CsvCategoryRules.needsCategory(row)) {
@@ -304,8 +461,13 @@ private fun CsvReviewCard(
                     color = MaterialTheme.colorScheme.error
                 )
             }
-            TextButton(onClick = onRemove, enabled = enabled) {
-                Text("Remove from review")
+            Row {
+                TextButton(onClick = onEdit, enabled = enabled) {
+                    Text("Edit row")
+                }
+                TextButton(onClick = onRemove, enabled = enabled) {
+                    Text("Remove from review")
+                }
             }
         }
     }
@@ -318,6 +480,7 @@ private fun CsvCategoryPicker(
     onSelected: (Long?) -> Unit,
     placeholder: String,
     enabled: Boolean = true,
+    allowUnsure: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -334,13 +497,15 @@ private fun CsvCategoryPicker(
             Text(displayName)
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(
-                text = { Text("No category") },
-                onClick = {
-                    onSelected(null)
-                    expanded = false
-                }
-            )
+            if (allowUnsure) {
+                DropdownMenuItem(
+                    text = { Text("Unsure") },
+                    onClick = {
+                        onSelected(null)
+                        expanded = false
+                    }
+                )
+            }
             categories.forEach { category ->
                 DropdownMenuItem(
                     text = { Text(category.name) },

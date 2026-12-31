@@ -188,6 +188,7 @@ fun MainScreen(
                     onPickFile = onPickCsv,
                     onSuggestCategories = viewModel::suggestCsvCategories,
                     onToggle = viewModel::setCsvRowIncluded,
+                    onEdit = viewModel::updateCsvRow,
                     onRemove = viewModel::removeCsvRow,
                     onCategorySelected = viewModel::setCsvRowCategory,
                     onApplyCategoryToSelected = viewModel::applyCsvCategoryToSelected,

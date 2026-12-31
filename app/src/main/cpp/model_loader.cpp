@@ -1,16 +1,13 @@
 #include <jni.h>
 
 #include <dlfcn.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <sys/sysinfo.h>
 #include <unistd.h>
 
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
 #include <limits>
 #include <mutex>
 #include <new>
@@ -106,7 +103,6 @@ struct NativeApi {
 
 NativeApi api;
 bool api_ready = false;
-int api_error = 0;
 std::once_flag api_once;
 std::once_flag backend_once;
 
@@ -119,12 +115,10 @@ bool resolve(void *handle, const char *name, T &target) {
 void initializeApi() {
     api.llama = dlopen("libllama.so", RTLD_NOW | RTLD_GLOBAL);
     if (api.llama == nullptr) {
-        api_error = errno;
         return;
     }
     api.jni = dlopen("libllama_jni.so", RTLD_NOW | RTLD_GLOBAL);
     if (api.jni == nullptr) {
-        api_error = errno;
         return;
     }
 
@@ -138,7 +132,6 @@ void initializeApi() {
             resolve(api.llama, "llama_model_free", api.free_model) &&
             resolve(api.jni, "Java_dev_ffmpegkit_llama_LlamaJNI_nativeComplete",
                     api.native_complete);
-    api_error = resolved ? 0 : EINVAL;
     api_ready = resolved;
     if (!resolved) {
         return;
@@ -172,79 +165,6 @@ void initializeApi() {
 NativeApi *getApi() {
     std::call_once(api_once, initializeApi);
     return api_ready ? &api : nullptr;
-}
-
-struct DiagnosticState {
-    const char *stage = "none";
-    int error = 0;
-    const char *fallback_stage = "none";
-    int fallback_error = 0;
-    unsigned long long total_ram = 0;
-    unsigned long long free_ram = 0;
-};
-
-std::mutex diagnostic_mutex;
-DiagnosticState diagnostic;
-
-void captureRamLocked() {
-    struct sysinfo info {};
-    if (sysinfo(&info) != 0) {
-        return;
-    }
-    const unsigned long long unit = info.mem_unit == 0 ? 1 : info.mem_unit;
-    diagnostic.total_ram = static_cast<unsigned long long>(info.totalram) * unit;
-    diagnostic.free_ram = static_cast<unsigned long long>(info.freeram) * unit;
-}
-
-void resetDiagnostic() {
-    std::lock_guard<std::mutex> lock(diagnostic_mutex);
-    diagnostic = DiagnosticState{};
-    captureRamLocked();
-}
-
-void recordPrimary(const char *stage, int error) {
-    std::lock_guard<std::mutex> lock(diagnostic_mutex);
-    diagnostic.stage = stage;
-    diagnostic.error = error;
-    captureRamLocked();
-}
-
-void recordFallback(const char *stage, int error) {
-    std::lock_guard<std::mutex> lock(diagnostic_mutex);
-    diagnostic.fallback_stage = stage;
-    diagnostic.fallback_error = error;
-    captureRamLocked();
-}
-
-std::string diagnosticText() {
-    std::lock_guard<std::mutex> lock(diagnostic_mutex);
-    char buffer[512];
-    std::snprintf(
-            buffer,
-            sizeof(buffer),
-            "stage=%s errno=%d fallback_stage=%s fallback_errno=%d "
-            "total_ram_bytes=%llu free_ram_bytes=%llu",
-            diagnostic.stage,
-            diagnostic.error,
-            diagnostic.fallback_stage,
-            diagnostic.fallback_error,
-            diagnostic.total_ram,
-            diagnostic.free_ram);
-    return std::string(buffer);
-}
-
-int probePathOpen(int fd) {
-    // The path is used only for this native probe and is never returned or logged.
-    char path[64];
-    std::snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-    FILE *probe = fopen(path, "rb");
-    if (probe != nullptr) {
-        const int saved_errno = errno;
-        std::fclose(probe);
-        errno = saved_errno;
-        return 0;
-    }
-    return errno;
 }
 
 void closeFile(FILE *file) {
@@ -610,17 +530,8 @@ extern "C" {
 JNIEXPORT jlong JNICALL
 Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeLoadModel(
         JNIEnv *, jobject, jint fd, jint nCtx, jint nThreads, jint nGpuLayers) {
-    resetDiagnostic();
-    const int path_error = probePathOpen(fd);
-    recordPrimary("path_open", path_error);
-
     NativeApi *native = getApi();
-    if (native == nullptr) {
-        recordFallback("native_init", api_error);
-        return 0;
-    }
-    if (nCtx <= 0 || nThreads <= 0) {
-        recordFallback("config", EINVAL);
+    if (native == nullptr || nCtx <= 0 || nThreads <= 0) {
         return 0;
     }
 
@@ -628,28 +539,22 @@ Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeLoadModel
 
     const int duplicate = dup(fd);
     if (duplicate < 0) {
-        recordFallback("dup", errno);
         return 0;
     }
     if (fcntl(duplicate, F_SETFD, FD_CLOEXEC) != 0) {
-        const int error = errno;
         close(duplicate);
-        recordFallback("fd_cloexec", error);
         return 0;
     }
 
     FILE *file = fdopen(duplicate, "rb");
     if (file == nullptr) {
-        const int error = errno;
         close(duplicate);
-        recordFallback("fdopen", error);
         return 0;
     }
 
     auto *handle = new (std::nothrow) WrapperLlamaCtx{};
     if (handle == nullptr) {
         closeFile(file);
-        recordFallback("allocate", ENOMEM);
         return 0;
     }
     handle->file = file;
@@ -657,11 +562,8 @@ Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeLoadModel
 
     llama_model_params model_params = native->model_default_params();
     model_params.n_gpu_layers = nGpuLayers;
-    errno = 0;
     handle->model = native->load_file_ptr(file, model_params);
-    const int model_error = errno;
     if (handle->model == nullptr) {
-        recordFallback("model_load", model_error);
         closeFile(file);
         delete handle;
         return 0;
@@ -671,18 +573,14 @@ Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeLoadModel
     context_params.n_ctx = static_cast<uint32_t>(nCtx);
     context_params.n_threads = nThreads;
     context_params.n_threads_batch = nThreads;
-    errno = 0;
     handle->ctx = native->init_from_model(handle->model, context_params);
-    const int context_error = errno;
     if (handle->ctx == nullptr) {
-        recordFallback("context_create", context_error);
         native->free_model(handle->model);
         closeFile(file);
         delete handle;
         return 0;
     }
 
-    recordFallback("ok", 0);
     return reinterpret_cast<jlong>(handle);
 }
 
@@ -751,12 +649,6 @@ Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeReleaseMo
     }
     closeFile(handle->file);
     delete handle;
-}
-
-JNIEXPORT jstring JNICALL
-Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeLastDiagnostic(
-        JNIEnv *env, jobject) {
-    return env->NewStringUTF(diagnosticText().c_str());
 }
 
 } // extern "C"

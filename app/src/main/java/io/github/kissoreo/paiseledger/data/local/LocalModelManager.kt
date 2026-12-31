@@ -26,14 +26,9 @@ class LocalModelManager(context: Context) {
     private var modelDescriptor: ParcelFileDescriptor? = null
     private var nativeLoggingDisabled = false
 
-    /** Fixed numeric native diagnostics; never a URI, model path, or file content. */
-    var diagnostic: String? = null
-        private set
-
     suspend fun load(uri: Uri) {
         ensureNativeLoggingDisabled()
         close()
-        diagnostic = null
         val descriptor = withContext(Dispatchers.IO) {
             resolver.openFileDescriptor(uri, "r")
                 ?: throw IOException("The selected model could not be opened")
@@ -53,7 +48,6 @@ class LocalModelManager(context: Context) {
                     )
                 }
             }
-            diagnostic = nativeLastDiagnostic()
             if (handle == 0L) {
                 throw LocalModelFileException.load()
             }
@@ -116,7 +110,6 @@ class LocalModelManager(context: Context) {
     ): String
 
     private external fun nativeReleaseModel(handle: Long)
-    private external fun nativeLastDiagnostic(): String
 
     suspend fun complete(prompt: String): String {
         val handle = nativeHandle ?: throw IllegalStateException("Model is not loaded")

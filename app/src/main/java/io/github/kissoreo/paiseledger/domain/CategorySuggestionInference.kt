@@ -10,15 +10,15 @@ data class CategorySuggestionResult(
 ) {
     val failedCount: Int
         get() = failedRowNumbers.size
+
+    val unsureCount: Int
+        get() = suggestions.count { it.unsure }
 }
 
 /**
- * Runs one independent model request per row.
- *
- * Native inference failures still abort the operation. A reply that merely fails
- * validation is recorded as a failed row and does not discard other suggestions.
- * The optional reply callback is used only by the AI fake-transaction test; CSV
- * callers leave it empty and never display or log model replies.
+ * Runs deterministic history/keyword rules first, then one independent model
+ * request per unresolved row. Existing manual choices and excluded rows are kept.
+ * Native inference failures abort; an unusable reply only fails that row.
  */
 class CategorySuggestionInference(
     private val complete: suspend (prompt: String, grammar: String) -> String
@@ -26,7 +26,8 @@ class CategorySuggestionInference(
     suspend fun run(
         rows: List<CsvReviewRow>,
         categories: List<CategoryChoice>,
-        onReply: (rowNumber: Int, reply: String) -> Unit = { _, _ -> }
+        history: List<CategoryHistory> = emptyList(),
+        modelAvailable: Boolean = true
     ): CategorySuggestionResult {
         require(rows.isNotEmpty()) { "At least one row is required" }
         require(rows.map { it.rowNumber }.toSet().size == rows.size) {
@@ -35,19 +36,35 @@ class CategorySuggestionInference(
         val grammar = CategorySuggestionRules.grammar(categories)
         val suggestions = mutableListOf<CategorySuggestion>()
         val failedRows = mutableListOf<Int>()
+        val pendingRows = mutableListOf<CsvReviewRow>()
 
-        rows.forEach { row ->
-            currentCoroutineContext().ensureActive()
-            val response = complete(
-                CategorySuggestionRules.prompt(row, categories),
-                grammar
+        rows.filter { it.included }.forEach { row ->
+            // A category already chosen in this review is a manual override.
+            if (row.categoryId != null) return@forEach
+            val deterministic = CategorySuggestionPlanner.deterministicSuggestion(
+                row,
+                categories,
+                history
             )
-            currentCoroutineContext().ensureActive()
-            onReply(row.rowNumber, response)
-            try {
-                suggestions += CategorySuggestionRules.parse(response, row, categories)
-            } catch (_: CategorySuggestionException) {
-                failedRows += row.rowNumber
+            if (deterministic == null) pendingRows += row else suggestions += deterministic
+        }
+
+        if (!modelAvailable) {
+            // Local rules still produce drafts; unresolved rows remain reviewable.
+            failedRows += pendingRows.map { it.rowNumber }
+        } else {
+            pendingRows.forEach { row ->
+                currentCoroutineContext().ensureActive()
+                val response = complete(
+                    CategorySuggestionRules.prompt(row, categories),
+                    grammar
+                )
+                currentCoroutineContext().ensureActive()
+                try {
+                    suggestions += CategorySuggestionRules.parse(response, row, categories)
+                } catch (_: CategorySuggestionException) {
+                    failedRows += row.rowNumber
+                }
             }
         }
         return CategorySuggestionResult(suggestions.toList(), failedRows.toList())

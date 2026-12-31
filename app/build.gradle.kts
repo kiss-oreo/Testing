@@ -15,8 +15,8 @@ android {
         applicationId = "io.github.kissoreo.paiseledger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.1.8-category-reply"
+        versionCode = 10
+        versionName = "0.1.9-stage-1-review"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"

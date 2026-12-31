@@ -84,13 +84,6 @@ fun AiScreen(
                 model.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
-                model.diagnostic?.let {
-                    Text(
-                        "Native diagnostic: $it",
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
                 Button(
                     onClick = onPickModel,
                     enabled = !model.isBusy && !model.isLoaded,
@@ -157,17 +150,8 @@ fun AiScreen(
                 fakeTest.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
-                fakeTest.rawReply?.let { reply ->
-                    Text(
-                        "Raw model reply (AI test only):\n$reply",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
                 fakeTest.suggestedCategory?.let { category ->
                     Text("Suggested category: $category", style = MaterialTheme.typography.titleMedium)
-                }
-                fakeTest.elapsedMillis?.let { elapsed ->
-                    Text("Elapsed time: ${elapsed} ms")
                 }
                 if (fakeTest.isRunning) {
                     Text("Running on device…")

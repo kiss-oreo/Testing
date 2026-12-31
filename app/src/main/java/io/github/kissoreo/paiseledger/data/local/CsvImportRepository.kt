@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import io.github.kissoreo.paiseledger.domain.CategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
+import io.github.kissoreo.paiseledger.domain.CsvReviewRules
 import io.github.kissoreo.paiseledger.domain.INR
 
 data class CsvImportSaveResult(
@@ -26,6 +27,12 @@ class CsvImportRepository(private val database: AppDatabase) {
         val selected = rows.filter { it.included }
         if (selected.isEmpty()) {
             return CsvImportSaveResult(error = "Select at least one row to import.")
+        }
+        val invalid = CsvReviewRules.invalidRows(rows)
+        if (invalid.isNotEmpty()) {
+            return CsvImportSaveResult(
+                error = "Enter a positive amount and description for row(s): ${invalid.joinToString()}"
+            )
         }
         val missing = CsvCategoryRules.missingCategoryRows(rows)
         if (missing.isNotEmpty()) {

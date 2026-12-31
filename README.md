@@ -63,10 +63,12 @@ Indian-grouped amounts and preserves UPI, IMPS, and NEFT narration text. Amounts
 remain integer paise and dates are displayed as `DD/MM/YYYY`.
 
 Every parsed row is shown for review. Possible duplicates are flagged, and rows
-can be excluded or removed before saving. The user chooses a category and must
-explicitly save the selected rows; no row is saved merely by opening a file.
-Invalid or ambiguous rows produce a row-number error instead of a guessed value.
-The Room schema is unchanged for this stage.
+can be edited, excluded, or removed before saving. Amount, Income/Expense, date,
+description, category (including **Unsure**), and inclusion are all reviewed in
+memory. The user chooses a real category and must explicitly save the selected
+rows; no row is saved merely by opening a file. Invalid or ambiguous rows produce
+a row-number error instead of a guessed value. Duplicate warnings are recalculated
+after edits without silently changing inclusion. The Room schema is unchanged.
 
 ### CSV phone test list (not yet run)
 
@@ -99,20 +101,21 @@ access, revalidates a saved selection after process restart, and keeps the docum
 at its original URI. The native bridge duplicates the already-open descriptor with
 `dup`/`fdopen` and calls the pinned `llama_model_load_from_file_ptr` loader; it does
 not reopen a model path or copy the model. The inference context is limited to 2048
-tokens. The AI screen shows fixed native diagnostics containing only stage names,
-numeric errno values, and total/free RAM bytes—never a URI, model path, or file
-content. Before loading, the app installs a no-op callback for llama.cpp/GGML
-logging and fails closed if that public hook is unavailable. The limit is 1 GiB.
+tokens. Diagnostic, raw-reply, and elapsed-time lines are not shown. Before loading,
+the app installs a no-op callback for llama.cpp/GGML logging and fails closed if that
+public hook is unavailable. The limit is 1 GiB.
 Load, Unload, Remove, and cooperative Cancel are available; cancellation cannot
 forcibly stop a native call in this wrapper. Missing, invalid, oversized, and
 cancelled selections are handled without disabling the rest of the app.
 
 The AI tab includes a display-only fake-transaction test with an existing-category
-result and elapsed time. CSV **Suggest categories** is enabled only when the model
-is loaded and ready. Suggestions use existing categories, one draft assignment per
-included row, and strict response validation. Users can override every draft;
-only the existing explicit Save button persists reviewed CSV rows. No transaction
-or prompt text is logged by app code.
+or **Unsure** result. CSV **Suggest categories** uses saved and current-review choices
+plus deterministic keyword rules first, even without a loaded model; only unresolved
+rows need local AI. The model is told whether each transaction is Income (money in)
+or Expense (money out). Suggestions use existing categories, one draft assignment per
+included row, and strict response validation. Users can override every draft; only
+the explicit Save button persists reviewed CSV rows. Prompt and raw-reply text are
+never logged or displayed; transaction contents are never logged.
 
 See [the phone test list](docs/local-ai-phone-tests.md). Phone tests have not yet
 been run, and this stage has not been merged.

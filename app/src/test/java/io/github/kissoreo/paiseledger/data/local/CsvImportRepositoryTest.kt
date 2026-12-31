@@ -113,6 +113,28 @@ class CsvImportRepositoryTest {
     }
 
     @Test
+    fun `save blocks selected zero amounts and ignores excluded zero amounts`() {
+        val categoryId = category("Fake existing")
+        val zero = CsvTransaction(
+            amountPaise = 0L,
+            kind = TransactionKind.EXPENSE,
+            description = "Fake zero",
+            occurredOn = LocalDate.of(2026, 1, 15)
+        )
+        val rows = listOf(
+            row(2, categoryId, "Fake zero").copy(transaction = zero),
+            row(3, categoryId, "Fake valid"),
+            row(4, null, "Fake excluded zero", included = false).copy(transaction = zero)
+        )
+
+        val result = runBlocking { repository.save(rows) }
+
+        assertTrue(result.error.orEmpty().contains("2"))
+        assertFalse(result.error.orEmpty().contains("4"))
+        assertEquals(0, runBlocking { database.transactionDao().observeAll().first().size })
+    }
+
+    @Test
     fun `adding a category does not alter review rows`() {
         val rows = listOf(row(2, null, "Fake review"))
         val originalRows = rows.toList()
