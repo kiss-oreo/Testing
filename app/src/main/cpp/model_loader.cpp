@@ -63,6 +63,7 @@ NativeApi api;
 bool api_ready = false;
 int api_error = 0;
 std::once_flag api_once;
+std::once_flag backend_once;
 
 template <typename T>
 bool resolve(void *handle, const char *name, T &target) {
@@ -201,7 +202,7 @@ Java_io_github_kissoreo_paiseledger_data_local_LocalModelManager_nativeLoadModel
         return 0;
     }
 
-    native->backend_init();
+    std::call_once(backend_once, native->backend_init);
 
     const int duplicate = dup(fd);
     if (duplicate < 0) {
