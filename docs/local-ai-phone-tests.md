@@ -7,7 +7,7 @@ upload. Do not merge the PR until the results are reviewed and the user explicit
 requests it.
 
 The previous path-based load of **qwen2.5-0.5b Q8 (676 MB)** passed file checks but
-failed to load. VersionCode 7 adds a native descriptor-load fallback and an on-screen
+failed to load. VersionCode 8 adds a native descriptor-load fallback and an on-screen
 numeric diagnostic for that failure.
 
 ## Setup
@@ -19,7 +19,7 @@ numeric diagnostic for that failure.
 - [x] On **Budgets**, open **Manage categories**, add/rename/delete a test category,
   and return to Budgets.
 
-## Descriptor load diagnostic (versionCode 7)
+## Descriptor load diagnostic (versionCode 8)
 
 - [ ] Install the new signed release APK and select **qwen2.5-0.5b Q8 (676 MB)** on
   **AI**, then press **Load**.

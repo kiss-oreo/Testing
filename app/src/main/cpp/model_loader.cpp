@@ -165,10 +165,10 @@ int probePathOpen(int fd) {
     // The path is used only for this native probe and is never returned or logged.
     char path[64];
     std::snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-    const int probe = open(path, O_RDONLY | O_CLOEXEC);
-    if (probe >= 0) {
+    FILE *probe = fopen(path, "rb");
+    if (probe != nullptr) {
         const int saved_errno = errno;
-        close(probe);
+        std::fclose(probe);
         errno = saved_errno;
         return 0;
     }
