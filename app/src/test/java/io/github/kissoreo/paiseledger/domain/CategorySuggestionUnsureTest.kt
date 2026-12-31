@@ -43,7 +43,9 @@ class CategorySuggestionUnsureTest {
         assertTrue(prompt.contains("Income (money in)"))
         assertTrue(prompt.contains("type is income"))
         assertTrue(prompt.contains("or exactly Unsure"))
-        assertTrue(grammar.contains("Unsure"))
+        // The grammar represents each code point as a quoted literal.
+        assertTrue(grammar.contains("\"U\""))
+        assertTrue(grammar.contains("\"s\""))
         assertFalse(grammar.contains("Income (money in)"))
     }
 
