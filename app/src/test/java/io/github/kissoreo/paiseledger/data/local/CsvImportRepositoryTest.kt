@@ -3,6 +3,8 @@ package io.github.kissoreo.paiseledger.data.local
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import io.github.kissoreo.paiseledger.domain.AiCategoryProposal
+import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.TransactionKind
@@ -132,6 +134,25 @@ class CsvImportRepositoryTest {
         assertTrue(result.error.orEmpty().contains("2"))
         assertFalse(result.error.orEmpty().contains("4"))
         assertEquals(0, runBlocking { database.transactionDao().observeAll().first().size })
+    }
+
+    @Test
+    fun `save blocks an unconfirmed AI proposal until it is accepted`() {
+        val categoryId = category("Fake food")
+        val proposed = row(2, null, "Fake AI narration").copy(
+            aiProposal = AiCategoryProposal(categoryId)
+        )
+
+        val blocked = runBlocking { repository.save(listOf(proposed)) }
+
+        assertNotNull(blocked.error)
+        assertTrue(blocked.error.orEmpty().contains("AI - check"))
+        assertEquals(0, runBlocking { database.transactionDao().observeAll().first().size })
+
+        val accepted = CsvCategoryRules.acceptAiProposal(listOf(proposed), 2)
+        val saved = runBlocking { repository.save(accepted) }
+        assertNull(saved.error)
+        assertEquals(1, saved.insertedCount)
     }
 
     @Test

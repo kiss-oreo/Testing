@@ -31,7 +31,7 @@ class CategorySuggestionPlannerTest {
             )?.categoryId
         )
         assertEquals(
-            13L,
+            11L,
             CategorySuggestionPlanner.deterministicSuggestion(
                 row("Airtel recharges"), categories, emptyList()
             )?.categoryId
@@ -52,17 +52,20 @@ class CategorySuggestionPlannerTest {
         val withoutRechargeCategory = categories.filter { it.id != 13L }
         assertNull(
             CategorySuggestionPlanner.deterministicSuggestion(
-                row("TNEB payment"), withoutRechargeCategory, emptyList()
+                row("TNEB payment"), withoutRechargeCategory, emptyList(),
+                keywordRules = emptyList()
             )
         )
         assertNull(
             CategorySuggestionPlanner.deterministicSuggestion(
-                row("Airtel recharge"), withoutRechargeCategory, emptyList()
+                row("Airtel recharge"), withoutRechargeCategory, emptyList(),
+                keywordRules = emptyList()
             )
         )
         assertNull(
             CategorySuggestionPlanner.deterministicSuggestion(
-                row("Airtel recharges"), withoutRechargeCategory, emptyList()
+                row("Airtel recharges"), withoutRechargeCategory, emptyList(),
+                keywordRules = emptyList()
             )
         )
     }

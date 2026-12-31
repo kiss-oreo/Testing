@@ -61,6 +61,7 @@ fun CsvImportScreen(
     onEdit: CsvReviewEditHandler,
     onRemove: (Int) -> Unit,
     onCategorySelected: (Int, Long?) -> Unit,
+    onAcceptAi: (Int) -> Unit,
     onApplyCategoryToSelected: (Long) -> Unit,
     onAddCategory: (String) -> Unit,
     onSave: () -> Unit,
@@ -160,7 +161,8 @@ fun CsvImportScreen(
                     onRemove = { onRemove(row.rowNumber) },
                     onCategorySelected = { categoryId ->
                         onCategorySelected(row.rowNumber, categoryId)
-                    }
+                    },
+                    onAcceptAi = { onAcceptAi(row.rowNumber) }
                 )
             }
 
@@ -194,7 +196,7 @@ fun CsvImportScreen(
                 Text("Selected rows means Included. You can override any row's category afterwards.")
             }
             item {
-                Text("Suggestions are drafts only. You can override any row afterwards.")
+                Text("Suggestions are drafts only. AI - check needs one tap to accept; you can override any row afterwards.")
             }
             item {
                 Button(
@@ -422,7 +424,8 @@ private fun CsvReviewCard(
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onRemove: () -> Unit,
-    onCategorySelected: (Long?) -> Unit
+    onCategorySelected: (Long?) -> Unit,
+    onAcceptAi: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -448,14 +451,37 @@ private fun CsvReviewCard(
                 "${LedgerDates.format(row.transaction.occurredOn)} • " +
                     prefix + InrMoney.format(row.transaction.amountPaise)
             )
+            val aiProposal = row.aiProposal
+            if (aiProposal != null) {
+                val proposedName = aiProposal.categoryId?.let { categoryId ->
+                    categories.firstOrNull { it.id == categoryId }?.name
+                } ?: "Unsure"
+                Text(
+                    "AI - check: $proposedName",
+                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Button(
+                    onClick = onAcceptAi,
+                    enabled = enabled && aiProposal.categoryId != null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Accept AI - check")
+                }
+            }
             CsvCategoryPicker(
                 categories = categories,
                 selectedId = row.categoryId,
                 onSelected = onCategorySelected,
-                placeholder = "Unsure",
+                placeholder = if (aiProposal != null) "AI - check" else "Unsure",
                 enabled = enabled
             )
-            if (CsvCategoryRules.needsCategory(row)) {
+            if (aiProposal != null) {
+                Text(
+                    "Accept or edit AI - check before saving row ${row.rowNumber}.",
+                    color = MaterialTheme.colorScheme.error
+                )
+            } else if (CsvCategoryRules.needsCategory(row)) {
                 Text(
                     "Category needed for row ${row.rowNumber}",
                     color = MaterialTheme.colorScheme.error

@@ -7,16 +7,51 @@ object CsvCategoryRules {
         rowNumber: Int,
         categoryId: Long?
     ): List<CsvReviewRow> = rows.map { row ->
-        if (row.rowNumber == rowNumber) row.copy(categoryId = categoryId) else row
+        if (row.rowNumber == rowNumber) {
+            // Choosing or clearing a category is an explicit review decision.
+            row.copy(categoryId = categoryId, aiProposal = null)
+        } else {
+            row
+        }
     }
 
     /** Applies only to included rows; excluded rows keep their existing choice. */
     fun applyToSelected(rows: List<CsvReviewRow>, categoryId: Long): List<CsvReviewRow> {
         require(categoryId > 0) { "Category ID must be positive" }
         return rows.map { row ->
-            if (row.included) row.copy(categoryId = categoryId) else row
+            if (row.included) row.copy(categoryId = categoryId, aiProposal = null) else row
         }
     }
+
+    /** Only confirmed/manual/rule-reviewed choices may become future history. */
+    fun confirmedHistory(rows: List<CsvReviewRow>): List<CategoryHistory> = rows.mapNotNull { row ->
+        val categoryId = row.categoryId
+        if (categoryId != null && row.aiProposal == null) {
+            CategoryHistory(row.transaction.description, categoryId)
+        } else {
+            null
+        }
+    }
+
+    /** Accepts a valid AI proposal as one explicit review action. */
+    fun acceptAiProposal(rows: List<CsvReviewRow>, rowNumber: Int): List<CsvReviewRow> =
+        rows.map { row ->
+            if (row.rowNumber != rowNumber) {
+                row
+            } else {
+                val categoryId = row.aiProposal?.categoryId
+                if (categoryId == null) row else row.copy(
+                    categoryId = categoryId,
+                    aiProposal = null
+                )
+            }
+        }
+
+    fun needsAiConfirmation(row: CsvReviewRow): Boolean =
+        row.included && row.aiProposal != null
+
+    fun aiConfirmationRows(rows: List<CsvReviewRow>): List<Int> =
+        rows.filter(::needsAiConfirmation).map { it.rowNumber }
 
     fun needsCategory(row: CsvReviewRow): Boolean {
         val categoryId = row.categoryId

@@ -53,6 +53,7 @@ import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.InrMoney
+import io.github.kissoreo.paiseledger.domain.KeywordCategoryRule
 import io.github.kissoreo.paiseledger.domain.LedgerDates
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
@@ -67,6 +68,7 @@ fun MainScreen(
     csvState: CsvImportState,
     modelState: LocalModelUiState,
     fakeTestState: FakeTransactionTestState,
+    keywordRules: List<KeywordCategoryRule>,
     message: String?,
     onPickCsv: () -> Unit,
     onPickModel: () -> Unit
@@ -174,6 +176,9 @@ fun MainScreen(
                     model = modelState,
                     fakeTest = fakeTestState,
                     categories = state.categories,
+                    keywordRules = keywordRules,
+                    onSaveKeywordRules = viewModel::saveKeywordRules,
+                    onRestoreKeywordRules = viewModel::restoreKeywordRules,
                     onPickModel = onPickModel,
                     onRemoveModel = viewModel::removeModel,
                     onLoadModel = viewModel::loadModel,
@@ -191,6 +196,7 @@ fun MainScreen(
                     onEdit = viewModel::updateCsvRow,
                     onRemove = viewModel::removeCsvRow,
                     onCategorySelected = viewModel::setCsvRowCategory,
+                    onAcceptAi = viewModel::acceptCsvAiSuggestion,
                     onApplyCategoryToSelected = viewModel::applyCsvCategoryToSelected,
                     onAddCategory = viewModel::addCategoryFromImport,
                     onSave = viewModel::saveCsvImport,

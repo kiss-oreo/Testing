@@ -11,6 +11,7 @@ import io.github.kissoreo.paiseledger.data.local.LocalModelFileException
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileInspector
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileMetadata
 import io.github.kissoreo.paiseledger.data.local.LocalModelManager
+import io.github.kissoreo.paiseledger.data.local.KeywordRuleStore
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
@@ -19,6 +20,7 @@ import io.github.kissoreo.paiseledger.domain.CategoryHistory
 import io.github.kissoreo.paiseledger.domain.CategoryRules
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionException
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionInference
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionOrigin
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionResult
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionRules
 import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
@@ -31,6 +33,9 @@ import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvReviewRules
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
+import io.github.kissoreo.paiseledger.domain.KeywordCategoryRule
+import io.github.kissoreo.paiseledger.domain.KeywordCategoryRules
+import io.github.kissoreo.paiseledger.domain.KeywordRuleException
 import io.github.kissoreo.paiseledger.domain.TextMatcher
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.io.IOException
@@ -91,6 +96,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val categoryDao = database.categoryDao()
     private val budgetDao = database.budgetDao()
     private val csvImportRepository = CsvImportRepository(database)
+    private val keywordRuleStore = KeywordRuleStore(application)
     private val modelFileInspector = LocalModelFileInspector(application)
     private val modelManager = LocalModelManager(application)
     private val categoryInference = CategorySuggestionInference { prompt, grammar ->
@@ -107,6 +113,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _csvImport = MutableStateFlow(CsvImportState())
     private val _modelState = MutableStateFlow(LocalModelUiState())
     private val _fakeTestState = MutableStateFlow(FakeTransactionTestState())
+    private val _keywordRules = MutableStateFlow(keywordRuleStore.load())
     private var modelOperation: Job? = null
     private var csvExistingTransactions: List<CsvTransaction> = emptyList()
 
@@ -114,6 +121,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val csvImportState: StateFlow<CsvImportState> = _csvImport.asStateFlow()
     val modelState: StateFlow<LocalModelUiState> = _modelState.asStateFlow()
     val fakeTestState: StateFlow<FakeTransactionTestState> = _fakeTestState.asStateFlow()
+    val keywordRules: StateFlow<List<KeywordCategoryRule>> = _keywordRules.asStateFlow()
 
     val uiState: StateFlow<LedgerUiState> = combine(
         transactionDao.observeAll(),
@@ -157,6 +165,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSearchQuery(query: String) {
         _searchQuery.value = query
+    }
+
+    /** Saves validated editable rules offline and returns a safe validation error. */
+    fun saveKeywordRules(text: String): String? {
+        return try {
+            val rules = KeywordCategoryRules.parse(text)
+            if (!keywordRuleStore.save(rules)) {
+                return "Could not save keyword rules. Please try again."
+            }
+            _keywordRules.value = rules
+            null
+        } catch (error: KeywordRuleException) {
+            error.message ?: "Check the keyword rules."
+        }
+    }
+
+    fun restoreKeywordRules() {
+        val rules = KeywordCategoryRules.defaults
+        if (keywordRuleStore.save(rules)) _keywordRules.value = rules
     }
 
     fun selectMonth(month: YearMonth) {
@@ -357,6 +384,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** Accepts one AI - check proposal; saving still requires the explicit Save button. */
+    fun acceptCsvAiSuggestion(rowNumber: Int) {
+        val current = _csvImport.value
+        val row = current.rows.firstOrNull { it.rowNumber == rowNumber } ?: return
+        val proposal = row.aiProposal ?: return
+        val categoryId = proposal.categoryId
+        if (categoryId == null) {
+            _csvImport.value = current.copy(
+                error = "AI returned Unsure. Choose a category or edit the row."
+            )
+            return
+        }
+        if (categoryChoices().none { it.id == categoryId }) {
+            _csvImport.value = current.copy(
+                error = "That AI category no longer exists. Choose another category."
+            )
+            return
+        }
+        _csvImport.value = current.copy(
+            rows = CsvCategoryRules.acceptAiProposal(current.rows, rowNumber),
+            error = null,
+            suggestionMessage = "AI - check accepted for row $rowNumber. Review and save explicitly."
+        )
+    }
+
     /** Applies a reviewed edit in memory and returns a safe validation message, if any. */
     fun updateCsvRow(
         rowNumber: Int,
@@ -377,7 +429,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 kind = kind,
                 dateText = dateText,
                 description = description
-            ).copy(categoryId = categoryId, included = included)
+            ).copy(
+                categoryId = categoryId,
+                included = included,
+                // Editing invalidates an unconfirmed AI proposal; it is not learned.
+                aiProposal = null
+            )
             val rows = current.rows.map { if (it.rowNumber == rowNumber) edited else it }
             _csvImport.value = current.copy(
                 rows = CsvDuplicates.recheck(rows, csvExistingTransactions),
@@ -684,11 +741,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val savedHistory = transactionDao.observeAll().first().map {
                     CategoryHistory(it.description, it.categoryId)
                 }
-                val reviewHistory = review.rows.mapNotNull { row ->
-                    row.categoryId?.let { categoryId ->
-                        CategoryHistory(row.transaction.description, categoryId)
-                    }
-                }
+                // Pending AI proposals have no confirmed categoryId and never enter history.
+                val reviewHistory = CsvCategoryRules.confirmedHistory(review.rows)
                 val result = inferCategories(
                     rows,
                     currentCategories,
@@ -697,25 +751,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 currentCoroutineContext().ensureActive()
                 _csvImport.update { current ->
-                    val categorized = result.suggestions.count { !it.unsure }
+                    val ruleDrafts = result.suggestions.count {
+                        !it.unsure && it.origin == CategorySuggestionOrigin.RULE
+                    }
+                    val aiChecks = result.aiCheckCount
                     val unsure = result.unsureCount
                     val failed = result.failedCount
                     val needsAi = result.needsAiCount
                     val message = when {
                         result.suggestions.isEmpty() ->
                             "No category drafts were needed. No rows were changed."
-                        failed > 0 && categorized == 0 ->
+                        aiChecks > 0 && failed > 0 ->
+                            "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks; " +
+                                "$failed AI response(s) need review. Accept or edit AI - check before saving."
+                        aiChecks > 0 ->
+                            "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks. " +
+                                "Tap Accept AI - check before saving those rows."
+                        failed > 0 && ruleDrafts == 0 ->
                             "No confident category; $unsure row(s) marked Unsure" +
                                 (if (needsAi > 0) "; $needsAi row(s) need AI" else "") +
                                 ". Review or choose a category before saving."
                         failed > 0 ->
-                            "Draft categories applied to $categorized row(s); $unsure row(s) marked Unsure; " +
+                            "Draft categories applied to $ruleDrafts row(s); $unsure row(s) marked Unsure; " +
                                 "$failed row(s) need AI/manual review. Review before saving."
                         unsure > 0 ->
-                            "Draft suggestions applied to $categorized row(s); $unsure row(s) marked Unsure. " +
+                            "Draft suggestions applied to $ruleDrafts row(s); $unsure row(s) marked Unsure. " +
                                 "Choose categories before saving those rows."
                         else ->
-                            "Draft suggestions applied to $categorized row(s). " +
+                            "Draft suggestions applied to $ruleDrafts row(s). " +
                                 "Review or override them before saving."
                     }
                     current.copy(
@@ -724,7 +787,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             result.suggestions
                         ),
                         isSuggesting = false,
-                        suggestionError = if (failed > 0 && categorized == 0) {
+                        suggestionError = if (failed > 0 && ruleDrafts == 0 && aiChecks == 0) {
                             "No confident category. Rows are marked Unsure; review them or try again with a loaded model."
                         } else {
                             null
@@ -821,10 +884,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 } else {
-                    val categoryName = if (suggestion.unsure) {
+                    val baseName = if (suggestion.unsure) {
                         "Unsure"
                     } else {
                         currentCategories.first { it.id == suggestion.categoryId }.name
+                    }
+                    val categoryName = if (suggestion.origin == CategorySuggestionOrigin.AI) {
+                        "AI - check: $baseName"
+                    } else {
+                        baseName
                     }
                     _fakeTestState.update {
                         it.copy(
@@ -895,8 +963,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         rows: List<CsvReviewRow>,
         categories: List<CategoryChoice>,
         history: List<CategoryHistory> = emptyList(),
-        modelAvailable: Boolean = true
-    ): CategorySuggestionResult = categoryInference.run(rows, categories, history, modelAvailable)
+        modelAvailable: Boolean = true,
+        keywordRules: List<KeywordCategoryRule> = _keywordRules.value
+    ): CategorySuggestionResult = categoryInference.run(
+        rows,
+        categories,
+        history,
+        modelAvailable,
+        keywordRules
+    )
 
     private fun beginModelOperation(operation: String): Boolean {
         if (_modelState.value.isBusy) return false

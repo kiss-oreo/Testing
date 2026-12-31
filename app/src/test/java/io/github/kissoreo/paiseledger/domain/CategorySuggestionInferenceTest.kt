@@ -26,7 +26,7 @@ class CategorySuggestionInferenceTest {
     @Test
     fun `one bad reply does not discard suggestions for other rows`() = runTest {
         val rows = listOf(row(2), row(4), row(6))
-        val replies = listOf("\"food\".", "Invented", "TRANSPORT")
+        val replies = listOf("\"food\".", "\"food\".", "Invented", "Invented", "TRANSPORT", "TRANSPORT")
         var nextReply = 0
         val prompts = mutableListOf<String>()
         val inference = CategorySuggestionInference { prompt, grammar ->
@@ -41,7 +41,7 @@ class CategorySuggestionInferenceTest {
         assertEquals(listOf(2, 4, 6), result.suggestions.map { it.rowNumber })
         assertEquals(listOf(4), result.failedRowNumbers)
         assertEquals(listOf(2, 4, 6), result.needsAiRowNumbers)
-        assertEquals(3, prompts.size)
+        assertEquals(6, prompts.size)
         assertTrue(prompts.all { it.contains("one category name") })
         assertTrue(prompts.all { it.contains("Expense (money out)") })
     }
@@ -170,10 +170,11 @@ class CategorySuggestionInferenceTest {
 
         val result = inference.run(
             listOf(row(1, "TNEB payment"), row(2, "Airtel recharge")),
-            unresolvedCategories
+            unresolvedCategories,
+            keywordRules = emptyList()
         )
 
-        assertEquals(2, calls)
+        assertEquals(4, calls)
         assertEquals(listOf(1, 2), result.needsAiRowNumbers)
         assertEquals(2, result.unsureCount)
         assertTrue(result.failedRowNumbers.isEmpty())

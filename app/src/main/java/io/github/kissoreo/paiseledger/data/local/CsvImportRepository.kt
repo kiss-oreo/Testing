@@ -34,6 +34,12 @@ class CsvImportRepository(private val database: AppDatabase) {
                 error = "Enter a positive amount and description for row(s): ${invalid.joinToString()}"
             )
         }
+        val awaitingAi = CsvCategoryRules.aiConfirmationRows(rows)
+        if (awaitingAi.isNotEmpty()) {
+            return CsvImportSaveResult(
+                error = "Accept or edit AI - check for row(s): ${awaitingAi.joinToString()}"
+            )
+        }
         val missing = CsvCategoryRules.missingCategoryRows(rows)
         if (missing.isNotEmpty()) {
             return CsvImportSaveResult(

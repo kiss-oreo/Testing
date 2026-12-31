@@ -18,7 +18,7 @@ class CategorySuggestionCorpusTest {
         CategoryChoice(13L, "Recharge"),
         CategoryChoice(15L, "Salary"),
         CategoryChoice(17L, "Rent"),
-        CategoryChoice(19L, "Medical"),
+        CategoryChoice(19L, "Health"),
         CategoryChoice(21L, "Shopping"),
         CategoryChoice(23L, "Entertainment")
     )
@@ -26,8 +26,8 @@ class CategorySuggestionCorpusTest {
     private val corpus = listOf(
         FakeNarration("TNEB bill payment", "Bills"),
         FakeNarration("TNEB bills payment", "Bills"),
-        FakeNarration("Airtel recharge", "Recharge"),
-        FakeNarration("Airtel recharges", "Recharge"),
+        FakeNarration("Airtel recharge", "Bills"),
+        FakeNarration("Airtel recharges", "Bills"),
         FakeNarration("Monthly electricity bill", "Bills"),
         FakeNarration("Grocery store", "Groceries"),
         FakeNarration("Supermarket groceries", "Groceries"),
@@ -35,11 +35,11 @@ class CategorySuggestionCorpusTest {
         FakeNarration("Petrol pump", "Transport"),
         FakeNarration("Salary credit", "Salary"),
         FakeNarration("House rent", "Rent"),
-        FakeNarration("Pharmacy medicine", "Medical"),
+        FakeNarration("Pharmacy medicine", "Health"),
         FakeNarration("Online shopping", "Shopping"),
         FakeNarration("Restaurant dinner", "Food"),
         FakeNarration("TNEB payment", "Bills"),
-        FakeNarration("Airtel payment", "Recharge"),
+        FakeNarration("Airtel payment", "Bills"),
         FakeNarration("Cafe coffee", "Food"),
         FakeNarration("Book store", "Shopping"),
         FakeNarration("Cab ride", "Transport"),
@@ -75,10 +75,10 @@ class CategorySuggestionCorpusTest {
 
         assertEquals(20, corpus.size)
         assertEquals(0, aiCalls)
-        assertEquals(14, resolved.size)
-        assertEquals(listOf(15, 16, 17, 18, 19, 20), needsAi)
-        assertEquals(listOf(15, 16, 17, 18, 19, 20), result.failedRowNumbers)
-        assertEquals(6, result.unsureCount)
+        assertEquals(16, resolved.size)
+        assertEquals(listOf(17, 18, 19, 20), needsAi)
+        assertEquals(listOf(17, 18, 19, 20), result.failedRowNumbers)
+        assertEquals(4, result.unsureCount)
         assertEquals(20, result.suggestions.size)
         assertEquals(20, resolved.size + needsAi.size)
         assertEquals(needsAi, result.suggestions.filter { it.unsure }.map { it.rowNumber })

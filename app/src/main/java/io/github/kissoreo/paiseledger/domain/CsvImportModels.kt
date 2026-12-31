@@ -19,13 +19,27 @@ data class CsvTransaction(
     }
 }
 
+/** An AI proposal is deliberately separate from a confirmed category ID. */
+data class AiCategoryProposal(val categoryId: Long?) {
+    init {
+        require(categoryId == null || categoryId > 0L) { "AI category ID must be positive" }
+    }
+}
+
 data class CsvReviewRow(
     val rowNumber: Int,
     val transaction: CsvTransaction,
     val categoryId: Long? = null,
     val duplicate: Boolean = false,
-    val included: Boolean = true
-)
+    val included: Boolean = true,
+    val aiProposal: AiCategoryProposal? = null
+) {
+    init {
+        require(categoryId == null || aiProposal == null) {
+            "An AI proposal must remain unconfirmed"
+        }
+    }
+}
 
 data class CsvImportState(
     val isLoading: Boolean = false,

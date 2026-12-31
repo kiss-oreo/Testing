@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -27,12 +28,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
+import io.github.kissoreo.paiseledger.domain.KeywordCategoryRule
+import io.github.kissoreo.paiseledger.domain.KeywordCategoryRules
 
 @Composable
 fun AiScreen(
     model: LocalModelUiState,
     fakeTest: FakeTransactionTestState,
     categories: List<CategoryEntity>,
+    keywordRules: List<KeywordCategoryRule>,
+    onSaveKeywordRules: (String) -> String?,
+    onRestoreKeywordRules: () -> Unit,
     onPickModel: () -> Unit,
     onRemoveModel: () -> Unit,
     onLoadModel: () -> Unit,
@@ -42,6 +48,11 @@ fun AiScreen(
 ) {
     val context = LocalContext.current
     var fakeDescription by remember { mutableStateOf("Fake grocery purchase") }
+    var showRuleEditor by remember { mutableStateOf(false) }
+    var ruleText by remember(keywordRules) {
+        mutableStateOf(KeywordCategoryRules.format(keywordRules))
+    }
+    var ruleError by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -159,6 +170,81 @@ fun AiScreen(
             }
         }
 
-        Text("CSV suggestions are drafts. Review and override them before using Save.")
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Keyword rules", style = MaterialTheme.typography.titleMedium)
+                Text("Deterministic rules and confirmed history run before AI.")
+                if (keywordRules.isEmpty()) {
+                    Text("No keyword rules are active.")
+                } else {
+                    keywordRules.forEach { rule ->
+                        Text(
+                            "${rule.keywords.joinToString(", ")} > ${rule.categoryName}",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            ruleText = KeywordCategoryRules.format(keywordRules)
+                            ruleError = null
+                            showRuleEditor = true
+                        }
+                    ) {
+                        Text("Edit rules")
+                    }
+                    TextButton(onClick = onRestoreKeywordRules) {
+                        Text("Restore defaults")
+                    }
+                }
+            }
+        }
+
+        Text("CSV suggestions are drafts. AI - check needs confirmation before saving.")
+    }
+
+    if (showRuleEditor) {
+        AlertDialog(
+            onDismissRequest = { showRuleEditor = false },
+            title = { Text("Edit keyword rules") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("One rule per line: keyword, keyword > Category")
+                    OutlinedTextField(
+                        value = ruleText,
+                        onValueChange = {
+                            ruleText = it
+                            ruleError = null
+                        },
+                        label = { Text("Rules") },
+                        minLines = 6,
+                        maxLines = 12,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    ruleError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val error = onSaveKeywordRules(ruleText)
+                        if (error == null) showRuleEditor = false else ruleError = error
+                    }
+                ) {
+                    Text("Save rules")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRuleEditor = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

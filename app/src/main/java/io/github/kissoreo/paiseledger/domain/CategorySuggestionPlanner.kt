@@ -7,7 +7,8 @@ data class CategoryHistory(val description: String, val categoryId: Long)
 
 /**
  * Makes safe, deterministic drafts before asking the local model for help.
- * A rule that matches conflicting choices becomes Unsure rather than a guess.
+ * History and explicit user rules always take precedence over AI. Ambiguous or
+ * conflicting evidence becomes Unsure rather than a guess.
  */
 object CategorySuggestionPlanner {
     private val genericTokens = setOf(
@@ -15,40 +16,19 @@ object CategorySuggestionPlanner {
         "fake", "row", "upi", "imps", "neft", "online"
     )
 
-    // These are description keywords, not category IDs. A category is used only
-    // when it already exists in the user's ledger; conflicting matches become Unsure.
-    private val keywordCategories = mapOf(
-        "salary" to setOf("salary", "income"),
-        "rent" to setOf("rent", "housing"),
-        "grocery" to setOf("grocery", "groceries"),
-        "groceries" to setOf("grocery", "groceries"),
-        "supermarket" to setOf("grocery", "groceries"),
-        "restaurant" to setOf("food", "dining", "restaurants"),
-        "dining" to setOf("food", "dining", "restaurants"),
-        "uber" to setOf("transport", "travel", "fuel"),
-        "ola" to setOf("transport", "travel", "fuel"),
-        "fuel" to setOf("transport", "travel", "fuel"),
-        "petrol" to setOf("transport", "travel", "fuel"),
-        "electricity" to setOf("utilities", "utility", "bills"),
-        "utility" to setOf("utilities", "utility", "bills"),
-        "bill" to setOf("bill", "bills", "utilities", "utility"),
-        "medical" to setOf("medical", "health", "healthcare"),
-        "pharmacy" to setOf("medical", "health", "healthcare"),
-        "shopping" to setOf("shopping")
-    )
-
     fun deterministicSuggestion(
         row: CsvReviewRow,
         categories: List<CategoryChoice>,
-        history: List<CategoryHistory>
+        history: List<CategoryHistory>,
+        keywordRules: List<KeywordCategoryRule> = KeywordCategoryRules.defaults
     ): CategorySuggestion? {
         if (row.transaction.description.isBlank()) return null
+        val description = row.transaction.description
         val validIds = categories.map { it.id }.toSet()
 
-        // An exact saved narration is the strongest evidence of a past choice.
-        // Case, punctuation, and singular/plural forms do not change that choice.
+        // A saved/confirmed narration is the strongest evidence of a past choice.
         val exactHistory = history.filter {
-            TextMatcher.sameWords(it.description, row.transaction.description)
+            TextMatcher.sameWords(it.description, description)
         }
         if (exactHistory.isNotEmpty()) {
             return decision(row, exactHistory.map { it.categoryId }, validIds)
@@ -57,20 +37,57 @@ object CategorySuggestionPlanner {
         // Then use a past narration contained in the new narration, with at
         // least one non-generic keyword. This is deliberately conservative.
         val relatedHistory = history.filter {
-            fuzzyHistoryMatch(row.transaction.description, it.description)
+            fuzzyHistoryMatch(description, it.description)
         }
         if (relatedHistory.isNotEmpty()) {
             return decision(row, relatedHistory.map { it.categoryId }, validIds)
         }
 
-        val keywordIds = keywordCandidates(row.transaction.description, categories)
-        if (keywordIds.isNotEmpty()) {
-            return decision(row, keywordIds.toList(), validIds)
+        // Explicit editable rules take precedence over category-name substring
+        // matching. If their target is absent or rules conflict, stay Unsure.
+        val matchingRules = keywordRules.filter { rule ->
+            rule.keywords.any { keyword -> TextMatcher.containsWords(description, keyword) }
+        }
+        if (matchingRules.isNotEmpty()) {
+            return keywordDecision(row, matchingRules, categories)
+        }
+
+        // UPI/person payments and refund-like narrations are not safe to send to
+        // a fallback category model without history or an explicit rule.
+        if (AmbiguousNarrationRules.isAmbiguous(description)) {
+            return CategorySuggestion(row.rowNumber, null, unsure = true)
+        }
+
+        // A complete existing category name is still a deterministic rule when
+        // no editable rule or ambiguous-narration guard applies.
+        val categoryIds = categoryNameCandidates(description, categories)
+        if (categoryIds.isNotEmpty()) {
+            return decision(row, categoryIds.toList(), validIds)
         }
         return null
     }
 
-    private fun keywordCandidates(
+    private fun keywordDecision(
+        row: CsvReviewRow,
+        matchingRules: List<KeywordCategoryRule>,
+        categories: List<CategoryChoice>
+    ): CategorySuggestion {
+        val targetIds = matchingRules.map { rule ->
+            categories.filter { category ->
+                TextMatcher.sameWords(category.name, rule.categoryName)
+            }.map { it.id }
+        }
+        val distinctIds = targetIds.flatten().distinct()
+        return if (targetIds.all { it.size == 1 } && distinctIds.size == 1) {
+            CategorySuggestion(row.rowNumber, distinctIds.single())
+        } else {
+            // A missing target, duplicate category name, or conflicting rule is
+            // not safe to resolve with a different AI category.
+            CategorySuggestion(row.rowNumber, null, unsure = true)
+        }
+    }
+
+    private fun categoryNameCandidates(
         description: String,
         categories: List<CategoryChoice>
     ): Set<Long> {
@@ -80,15 +97,6 @@ object CategorySuggestionPlanner {
                 TextMatcher.containsWords(description, category.name)
             ) {
                 ids += category.id
-            }
-        }
-        keywordCategories.forEach { (keyword, wantedNames) ->
-            if (TextMatcher.containsWords(description, keyword)) {
-                categories.forEach { category ->
-                    if (wantedNames.any { wanted -> TextMatcher.sameWords(category.name, wanted) }) {
-                        ids += category.id
-                    }
-                }
             }
         }
         return ids
