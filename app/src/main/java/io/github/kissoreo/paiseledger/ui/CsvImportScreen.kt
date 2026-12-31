@@ -73,6 +73,7 @@ fun CsvImportScreen(
     var editingRow by remember { mutableStateOf<CsvReviewRow?>(null) }
     val includedCount = state.rows.count { it.included }
     val missingCategoryRows = CsvCategoryRules.missingCategoryRows(state.rows)
+    val aiConfirmationRows = CsvCategoryRules.aiConfirmationRows(state.rows)
     val invalidRows = CsvReviewRules.invalidRows(state.rows)
 
     LaunchedEffect(state.isLoading) {
@@ -147,6 +148,14 @@ fun CsvImportScreen(
                 item {
                     Text(
                         "Positive amount and description needed for row(s): ${invalidRows.joinToString()}",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            if (aiConfirmationRows.isNotEmpty()) {
+                item {
+                    Text(
+                        "Accept or edit AI - check for row(s): ${aiConfirmationRows.joinToString()}",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -263,7 +272,8 @@ fun CsvImportScreen(
                 Button(
                     onClick = onSave,
                     enabled = includedCount > 0 && missingCategoryRows.isEmpty() &&
-                        invalidRows.isEmpty() && !state.isSaving && !state.isSuggesting,
+                        aiConfirmationRows.isEmpty() && invalidRows.isEmpty() &&
+                        !state.isSaving && !state.isSuggesting,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save $includedCount reviewed row${if (includedCount == 1) "" else "s"}")

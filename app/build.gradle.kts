@@ -1,4 +1,6 @@
 import java.io.File
+import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     id("com.android.application")
@@ -116,4 +118,41 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core:1.6.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+}
+
+// Robolectric otherwise downloads these large SDK jars inside each test JVM into
+// ~/.m2, which is not cached by the Android CI setup. Resolve them through Gradle
+// instead, using one configuration per version so Gradle cannot collapse them.
+// Keep these coordinates in sync with Robolectric 4.14.1's DefaultSdkProvider.
+val robolectricSdk34 = configurations.create("robolectricSdk34") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+}
+val robolectricSdk35 = configurations.create("robolectricSdk35") {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+dependencies {
+    add("robolectricSdk34", "org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    add("robolectricSdk35", "org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+}
+
+val robolectricSdkDirectory = layout.buildDirectory.dir("robolectric-sdks")
+val stageRobolectricSdks = tasks.register("stageRobolectricSdks", Sync::class.java) {
+    from(robolectricSdk34)
+    from(robolectricSdk35)
+    into(robolectricSdkDirectory)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(stageRobolectricSdks)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.usePreinstrumentedJars", "true")
+    systemProperty(
+        "robolectric.dependency.dir",
+        robolectricSdkDirectory.get().asFile.absolutePath
+    )
 }
