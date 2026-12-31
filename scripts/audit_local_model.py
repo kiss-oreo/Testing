@@ -46,6 +46,11 @@ PROMPT_LOG_FORMATS = {
 # defines or a nonzero batch-debug argument. They are reported separately because
 # the app installs a no-op llama_log_set callback before loading. If that public
 # hook is absent, their presence is a privacy failure instead of being waived.
+ARCHITECTURE_MARKERS = {
+    "qwen2": b"qwen2",
+    "qwen3.5": b"qwen35",
+}
+
 REVIEWED_DEBUG_LOG_FORMATS = {
     b"FF: (%ld %ld %ld) '%s'": "tokenizer raw-text debug log",
     b"FL: (%ld %ld) '%s'": "tokenizer raw-text debug log",
@@ -91,12 +96,15 @@ def scan_bytes(
             reviewed_findings.append(f"{label} in {entry}")
 
 
-def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str], list[str], bool]:
+def scan_aar(
+    aar_path: Path,
+) -> tuple[set[str], list[str], list[str], list[str], bool, set[str]]:
     permissions_found: set[str] = set()
     findings: list[str] = []
     reviewed_findings: list[str] = []
     native_entries: list[str] = []
     notice_entries: list[str] = []
+    architecture_markers_found: set[str] = set()
     logging_hook_available = False
 
     with zipfile.ZipFile(aar_path) as aar:
@@ -114,6 +122,9 @@ def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str], list[str],
                     logging_hook_available |= b"llama_log_set" in native_bytes
                     if b"llama_log_set" not in native_bytes:
                         findings.append("public native logging-disable hook is unavailable")
+                    for architecture, marker in ARCHITECTURE_MARKERS.items():
+                        if marker in native_bytes:
+                            architecture_markers_found.add(architecture)
             elif name.endswith("NOTICE") or name.endswith("NOTICES.txt"):
                 notice_entries.append(name)
 
@@ -128,6 +139,9 @@ def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str], list[str],
                             reviewed_findings,
                         )
 
+    for architecture in ARCHITECTURE_MARKERS:
+        if architecture not in architecture_markers_found:
+            findings.append(f"bundled llama.cpp is missing {architecture} architecture support")
     if reviewed_findings and not logging_hook_available:
         findings.append("content-dump signatures require the unavailable logging-disable hook")
     return (
@@ -136,6 +150,7 @@ def scan_aar(aar_path: Path) -> tuple[set[str], list[str], list[str], list[str],
         native_entries + notice_entries,
         reviewed_findings,
         logging_hook_available,
+        architecture_markers_found,
     )
 
 
@@ -156,6 +171,7 @@ def main() -> int:
             packaged_entries,
             reviewed_findings,
             logging_hook_available,
+            architecture_markers_found,
         ) = scan_aar(aar_path)
     except (OSError, ValueError, ET.ParseError, zipfile.BadZipFile) as error:
         report_error(f"cannot inspect published AAR: {type(error).__name__}: {error}")
@@ -178,6 +194,10 @@ def main() -> int:
     )
     if logging_hook_available:
         report_notice("public llama_log_set hook found; app installs a no-op callback before load")
+    report_notice(
+        "bundled architecture markers: "
+        + (", ".join(sorted(architecture_markers_found)) or "none found")
+    )
     for finding in reviewed_findings:
         report_notice("reviewed guarded debug signature: " + finding)
 

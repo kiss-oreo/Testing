@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kissoreo.paiseledger.data.local.AppDatabase
 import io.github.kissoreo.paiseledger.data.local.CsvImportRepository
+import io.github.kissoreo.paiseledger.data.local.LocalModelFileErrorKind
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileException
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileInspector
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileMetadata
@@ -27,6 +28,7 @@ import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.TransactionKind
+import java.io.IOException
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlinx.coroutines.CancellationException
@@ -459,7 +461,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     fileName = "Selected file",
                     status = LocalModelStatus.ERROR,
                     selectionValid = false,
-                    error = error.message ?: "Could not use the selected model."
+                    error = modelErrorMessage(error)
                 )
             } catch (_: Throwable) {
                 clearModelSelection()
@@ -468,7 +470,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     fileName = "Selected file",
                     status = LocalModelStatus.ERROR,
                     selectionValid = false,
-                    error = "Could not read the selected model. Choose another file."
+                    error = LocalModelFileException.READ_MESSAGE
                 )
             } finally {
                 modelOperation = null
@@ -512,7 +514,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 _message.value = "Model load cancelled."
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 withContext(NonCancellable) { modelManager.close() }
                 clearModelSelection()
                 _modelState.update {
@@ -523,7 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = "Could not load this model. Choose a valid GGUF or a smaller model."
+                        error = modelErrorMessage(error)
                     )
                 }
             } finally {
@@ -734,6 +736,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 modelOperation = null
             }
         }
+    }
+
+    private fun modelErrorMessage(error: Throwable): String = when (error) {
+        is LocalModelFileException -> when (error.kind) {
+            LocalModelFileErrorKind.PERMISSION -> LocalModelFileException.PERMISSION_MESSAGE
+            LocalModelFileErrorKind.READ -> error.message ?: LocalModelFileException.READ_MESSAGE
+            LocalModelFileErrorKind.FORMAT -> error.message ?: LocalModelFileException.FORMAT_MESSAGE
+            LocalModelFileErrorKind.LOAD -> LocalModelFileException.LOAD_MESSAGE
+        }
+        is SecurityException -> LocalModelFileException.PERMISSION_MESSAGE
+        is IOException -> LocalModelFileException.READ_MESSAGE
+        else -> LocalModelFileException.LOAD_MESSAGE
     }
 
     private fun saveModelSelection(metadata: LocalModelFileMetadata) {

@@ -34,6 +34,9 @@ jobs:
       - name: Run unit and Room migration tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Run Android lint (NewApi)
+        run: ./gradlew lintDebug --stacktrace
+
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
 

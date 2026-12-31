@@ -86,7 +86,10 @@ The AI tab uses `dev.ffmpegkit-maintained:llama-android:0.1.1` for on-device GGU
 inference. Its repository `LICENSE` is MIT (Jokobee, 2026), and its publishing
 configuration declares MIT; GitHub's API license metadata is `other`/`NOASSERTION`.
 The earlier rejected 0.5.3 candidate had conflicting Apache-2.0 publishing metadata
-and is not used. The pinned AAR and its merged app manifest are audited in CI.
+and is not used. The pinned AAR submodule commit
+`2da668617612d2df773f966e3b0ee22dc2beef7b` contains both Qwen2 and Qwen3.5
+architecture implementations; CI also checks their markers in `libllama.so`.
+The pinned AAR and its merged app manifest are audited in CI.
 The audited merged permissions contain only the app-specific
 `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; there is no `INTERNET`, account,
 analytics, advertising, or network-state permission.
