@@ -452,20 +452,21 @@ private fun CsvReviewCard(
                     prefix + InrMoney.format(row.transaction.amountPaise)
             )
             val aiProposal = row.aiProposal
-            if (aiProposal != null) {
-                val proposedName = aiProposal.categoryId?.let { categoryId ->
-                    categories.firstOrNull { it.id == categoryId }?.name
-                } ?: "Unsure"
+            if (row.isAiCheck) {
                 Text(
                     "AI - check",
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall
                 )
-                Text("Proposed category: $proposedName")
-                if (aiProposal.categoryId != null) {
+                if (aiProposal != null) {
+                    val proposedCategoryId = aiProposal.categoryId
+                    val proposedCategory = categories.firstOrNull {
+                        it.id == proposedCategoryId
+                    }
+                    Text("Proposed category: ${proposedCategory?.name ?: "Category unavailable"}")
                     Button(
                         onClick = onAcceptAi,
-                        enabled = enabled,
+                        enabled = enabled && proposedCategory != null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Accept AI - check")
@@ -481,15 +482,15 @@ private fun CsvReviewCard(
                 categories = categories,
                 selectedId = row.categoryId,
                 onSelected = onCategorySelected,
-                placeholder = if (aiProposal != null) "AI - check" else "Unsure",
+                placeholder = if (row.isAiCheck) "AI - check" else "Unsure",
                 enabled = enabled
             )
-            if (aiProposal?.categoryId != null) {
+            if (aiProposal != null) {
                 Text(
                     "Accept or edit AI - check before saving row ${row.rowNumber}.",
                     color = MaterialTheme.colorScheme.error
                 )
-            } else if (CsvCategoryRules.needsCategory(row)) {
+            } else if (CsvCategoryRules.needsCategory(row) && !row.isAiCheck) {
                 Text(
                     "Category needed for row ${row.rowNumber}",
                     color = MaterialTheme.colorScheme.error

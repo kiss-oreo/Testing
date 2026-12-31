@@ -3,6 +3,7 @@ package io.github.kissoreo.paiseledger.domain
 import java.time.LocalDate
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -188,9 +189,7 @@ class CategorySuggestionSafetyTest {
 
     @Test
     fun `AI Unsure cannot be accepted as a category`() {
-        val proposed = row(1, "Unknown narration").copy(
-            aiProposal = AiCategoryProposal(null)
-        )
+        val proposed = row(1, "Unknown narration").copy(aiCheck = true)
 
         val accepted = CsvCategoryRules.acceptAiProposal(listOf(proposed), 1)
 
@@ -211,7 +210,9 @@ class CategorySuggestionSafetyTest {
         )
 
         assertEquals(CategorySuggestionOrigin.AI, result.suggestions.single().origin)
-        assertEquals(AiCategoryProposal(null), proposed.single().aiProposal)
+        assertNull(proposed.single().aiProposal)
+        assertTrue(proposed.single().aiCheck)
+        assertTrue(proposed.single().isAiCheck)
         assertTrue(CsvCategoryRules.aiConfirmationRows(proposed).isEmpty())
         assertEquals(listOf(1), CsvCategoryRules.missingCategoryRows(proposed))
     }
@@ -235,6 +236,8 @@ class CategorySuggestionSafetyTest {
         val accepted = CsvCategoryRules.acceptAiProposal(proposed, 1)
         assertEquals(5L, accepted.single().categoryId)
         assertNull(accepted.single().aiProposal)
+        assertFalse(accepted.single().aiCheck)
+        assertFalse(accepted.single().isAiCheck)
         assertEquals(1, CsvCategoryRules.confirmedHistory(accepted).size)
     }
 }

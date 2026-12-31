@@ -19,10 +19,10 @@ data class CsvTransaction(
     }
 }
 
-/** An AI proposal is deliberately separate from a confirmed category ID. */
-data class AiCategoryProposal(val categoryId: Long?) {
+/** A real AI category guess, deliberately separate from a confirmed category ID. */
+data class AiCategoryProposal(val categoryId: Long) {
     init {
-        require(categoryId == null || categoryId > 0L) { "AI category ID must be positive" }
+        require(categoryId > 0L) { "AI category ID must be positive" }
     }
 }
 
@@ -32,13 +32,22 @@ data class CsvReviewRow(
     val categoryId: Long? = null,
     val duplicate: Boolean = false,
     val included: Boolean = true,
-    val aiProposal: AiCategoryProposal? = null
+    val aiProposal: AiCategoryProposal? = null,
+    /** Marks an AI result, including AI Unsure, without confirming a category. */
+    val aiCheck: Boolean = false
 ) {
     init {
         require(categoryId == null || aiProposal == null) {
             "An AI proposal must remain unconfirmed"
         }
+        require(!aiCheck || categoryId == null) {
+            "AI - check must remain unconfirmed"
+        }
     }
+
+    /** True for every AI result; a null proposal means the AI result was Unsure. */
+    val isAiCheck: Boolean
+        get() = aiCheck || aiProposal != null
 }
 
 data class CsvImportState(

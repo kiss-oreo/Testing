@@ -390,12 +390,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val row = current.rows.firstOrNull { it.rowNumber == rowNumber } ?: return
         val proposal = row.aiProposal ?: return
         val categoryId = proposal.categoryId
-        if (categoryId == null) {
-            _csvImport.value = current.copy(
-                error = "AI returned Unsure. Choose a category or edit the row."
-            )
-            return
-        }
         if (categoryChoices().none { it.id == categoryId }) {
             _csvImport.value = current.copy(
                 error = "That AI category no longer exists. Choose another category."
@@ -405,6 +399,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _csvImport.value = current.copy(
             rows = CsvCategoryRules.acceptAiProposal(current.rows, rowNumber),
             error = null,
+            suggestionError = null,
             suggestionMessage = "AI - check accepted for row $rowNumber. Review and save explicitly."
         )
     }
@@ -432,8 +427,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ).copy(
                 categoryId = categoryId,
                 included = included,
-                // Editing invalidates an unconfirmed AI proposal; it is not learned.
-                aiProposal = null
+                // Editing invalidates an unconfirmed AI result; it is not learned.
+                aiProposal = null,
+                aiCheck = false
             )
             val rows = current.rows.map { if (it.rowNumber == rowNumber) edited else it }
             _csvImport.value = current.copy(

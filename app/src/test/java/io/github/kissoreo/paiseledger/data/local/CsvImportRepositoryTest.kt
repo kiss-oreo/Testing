@@ -140,7 +140,8 @@ class CsvImportRepositoryTest {
     fun `save blocks an unconfirmed AI proposal until it is accepted`() {
         val categoryId = category("Fake food")
         val proposed = row(2, null, "Fake AI narration").copy(
-            aiProposal = AiCategoryProposal(categoryId)
+            aiProposal = AiCategoryProposal(categoryId),
+            aiCheck = true
         )
 
         val blocked = runBlocking { repository.save(listOf(proposed)) }

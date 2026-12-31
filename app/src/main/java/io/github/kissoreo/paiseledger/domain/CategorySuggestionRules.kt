@@ -194,12 +194,14 @@ object CategorySuggestionRules {
             } else if (suggestion.origin == CategorySuggestionOrigin.AI) {
                 row.copy(
                     categoryId = null,
-                    aiProposal = AiCategoryProposal(suggestion.categoryId)
+                    aiProposal = suggestion.categoryId?.let(::AiCategoryProposal),
+                    aiCheck = true
                 )
             } else {
                 row.copy(
                     categoryId = suggestion.categoryId,
-                    aiProposal = null
+                    aiProposal = null,
+                    aiCheck = false
                 )
             }
         }

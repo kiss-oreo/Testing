@@ -39,7 +39,7 @@ class KeywordCategoryRulesTest {
     fun `invalid rule text is rejected with a line number`() {
         val error = runCatching { KeywordCategoryRules.parse("TNEB Bills") }.exceptionOrNull()
         assertTrue(error is KeywordRuleException)
-        assertTrue(error.message.orEmpty().contains("Line 1"))
+        assertTrue(error?.message.orEmpty().contains("Line 1"))
 
         val blankKeyword = runCatching {
             KeywordCategoryRules.parse("TNEB, > Bills")
