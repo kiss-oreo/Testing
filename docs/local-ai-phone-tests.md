@@ -1,11 +1,11 @@
 # Local AI phone test list — stages 1–2
 
-VersionCode **11** (`0.1.10-stage-2-rules`) is the stage-2 review build. Use the
+VersionCode **12** (`0.1.11-stage-3-ai-safety`) is the stage-3 review build. Use the
 signed `app-release.apk` from the latest successful Android CI artifact for PR #4
 (the artifact name is `paise-ledger-apks-<run-id>`). CI verifies the APK signature
 before upload. Check boxes record supplied results; unchecked items remain pending.
 Do not merge the PR until the results are reviewed and the user explicitly requests
-it. Stages 3–5 have not started.
+it. No phone/emulator validation of this build has been completed.
 
 ## Setup and review editing
 
@@ -50,12 +50,39 @@ it. Stages 3–5 have not started.
   Confirm matching description, note, and category rows use the same singular/plural
   behavior and that keyword rules do not match `billing` as `bill`.
 - [ ] Import the fake narrations in [the rules report](category-rules-report.md).
-  Confirm the rules-only suggestion run reports 14 deterministic category drafts,
-  6 rows needing AI, 6 explicit `Unsure` drafts, and no AI calls.
-- [ ] With no Recharge category, confirm `TNEB payment`, `Airtel recharge`, and
-  `Airtel recharges` are not guessed by deterministic rules and remain reviewable.
+  Confirm the rules-only suggestion run reports 16 deterministic category drafts,
+  4 rows needing AI, 4 explicit `Unsure` drafts, and no AI calls.
+- [ ] In the planner test that deliberately disables keyword rules and omits Recharge,
+  confirm `TNEB payment`, `Airtel recharge`, and `Airtel recharges` are not guessed
+  by deterministic rules and remain reviewable.
 - [ ] With a fake/stub AI response of `Unsure`, confirm no category ID is assigned.
   Do not treat the fake corpus as a real-model accuracy test.
+
+## Stage 3: editable rules and conservative AI review
+
+- [ ] Open **AI → Keyword rules → Edit rules**. Confirm the requested TNEB/Airtel/
+  recharge → Bills, medical/pharmacy → Health, and biryani/tea/restaurant/hotel →
+  Food rules are visible. Edit one rule, save it, leave the app, and reopen it to
+  confirm offline persistence. Restore defaults and confirm the requested rules return.
+- [ ] Import the requested fake rows: TNEB, Airtel, medicals, biryani, tea stall,
+  restaurant, hotel, pharmacy, and every listed keyword. Confirm deterministic rules
+  resolve them without an AI call and that an edited rule changes the result.
+- [ ] Import `UPI payment to Ravi Kumar` without matching history. Confirm it stays
+  **Unsure** and is not sent to AI for a guessed category. Add matching saved history
+  and confirm that history resolves it before AI.
+- [ ] Import a refund row and confirm it does not inherit a merchant category without
+  matching history. Confirm explicit rules and saved history bypass AI.
+- [ ] With a stub/model that changes its answer when category order is reversed,
+  confirm the row becomes **Unsure**. Confirm invalid replies also remain reviewable.
+- [ ] Confirm every AI result in the CSV review list carries the exact label
+  **AI - check**. A real proposed category has one **Accept AI - check** action;
+  AI **Unsure** has no fake Accept action and requires a manual category or edit.
+- [ ] Before accepting an AI guess, confirm **Save reviewed rows** is blocked and the
+  proposal does not enter future history. Accept once and confirm saving still
+  requires the explicit Save button. Edit a pending row instead and confirm the edit
+  clears the AI proposal and is the only confirmed choice.
+- [ ] Confirm rules/history overrides, CSV editing, strict validation, duplicate
+  warnings, offline operation, and privacy safeguards still work.
 
 ## Offline and privacy checks
 
@@ -69,5 +96,5 @@ it. Stages 3–5 have not started.
   merged manifests.
 
 Record pass/fail and device/Android version for each item. No phone or emulator test
-of versionCode 11 has been run by the agent; all items above remain pending until the
+of versionCode 12 has been run by the agent; all items above remain pending until the
 user supplies results.

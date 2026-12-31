@@ -114,15 +114,19 @@ plus deterministic keyword rules first, even without a loaded model; only unreso
 rows need local AI. Matching ignores capitalization and treats conservative English
 singular/plural forms as equivalent in keywords, saved-narration comparisons, and
 ledger search. Unresolved or unusable AI outcomes remain explicit **Unsure** drafts
-for review rather than guessed categories. The model is told whether each transaction
-is Income (money in) or Expense (money out). Suggestions use existing categories, one
-draft assignment per included row, and strict response validation. Users can override
-every draft; only the explicit Save button persists reviewed CSV rows. Prompt and
-raw-reply text are never logged or displayed; transaction contents are never logged.
+for review rather than guessed categories. Each unresolved row is asked twice with
+reversed category order; disagreement or an unusable reply becomes **AI - check**.
+The model is told whether each transaction is Income (money in) or Expense (money
+out). Suggestions use existing categories, one draft assignment per included row,
+and strict response validation. A real AI category proposal requires one Accept tap
+or an explicit edit before saving, and is never learned as unconfirmed history.
+Users can override every draft; only the explicit Save button persists reviewed CSV
+rows. Prompt and raw-reply text are never logged or displayed; transaction contents
+are never logged.
 
 The fake 20-narration rules report is in
-[docs/category-rules-report.md](docs/category-rules-report.md). It reports 14 rules
-resolutions and 6 rows needing AI in the rules-only run; it is not an AI accuracy
+[docs/category-rules-report.md](docs/category-rules-report.md). It reports 16 rules
+resolutions and 4 rows needing AI in the rules-only run; it is not an AI accuracy
 benchmark. See [the phone test list](docs/local-ai-phone-tests.md). Phone tests have
 not yet been run, and this stage has not been merged.
 
