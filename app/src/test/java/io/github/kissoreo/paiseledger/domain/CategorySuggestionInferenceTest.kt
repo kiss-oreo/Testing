@@ -37,9 +37,10 @@ class CategorySuggestionInferenceTest {
 
         val result = inference.run(rows, categories)
 
-        assertEquals(listOf(5L, 7L), result.suggestions.map { it.categoryId })
-        assertEquals(listOf(2, 6), result.suggestions.map { it.rowNumber })
+        assertEquals(listOf(5L, null, 7L), result.suggestions.map { it.categoryId })
+        assertEquals(listOf(2, 4, 6), result.suggestions.map { it.rowNumber })
         assertEquals(listOf(4), result.failedRowNumbers)
+        assertEquals(listOf(2, 4, 6), result.needsAiRowNumbers)
         assertEquals(3, prompts.size)
         assertTrue(prompts.all { it.contains("one category name") })
         assertTrue(prompts.all { it.contains("Expense (money out)") })
@@ -51,8 +52,10 @@ class CategorySuggestionInferenceTest {
 
         val result = inference.run(listOf(row(1)), categories)
 
-        assertTrue(result.suggestions.isEmpty())
+        assertEquals(1, result.suggestions.size)
+        assertTrue(result.suggestions.single().unsure)
         assertEquals(listOf(1), result.failedRowNumbers)
+        assertEquals(listOf(1), result.needsAiRowNumbers)
     }
 
     @Test
@@ -147,8 +150,33 @@ class CategorySuggestionInferenceTest {
         )
 
         assertEquals(0, calls)
-        assertEquals(listOf(7L), result.suggestions.map { it.categoryId })
+        assertEquals(listOf(7L, null), result.suggestions.map { it.categoryId })
         assertEquals(listOf(3), result.failedRowNumbers)
+        assertEquals(listOf(3), result.needsAiRowNumbers)
+    }
+
+    @Test
+    fun `only unresolved merchant narrations reach AI and Unsure is retained`() = runTest {
+        var calls = 0
+        val inference = CategorySuggestionInference { _, _ ->
+            calls++
+            "Unsure"
+        }
+        val unresolvedCategories = listOf(
+            CategoryChoice(5L, "Food"),
+            CategoryChoice(7L, "Transport"),
+            CategoryChoice(9L, "Groceries")
+        )
+
+        val result = inference.run(
+            listOf(row(1, "TNEB payment"), row(2, "Airtel recharge")),
+            unresolvedCategories
+        )
+
+        assertEquals(2, calls)
+        assertEquals(listOf(1, 2), result.needsAiRowNumbers)
+        assertEquals(2, result.unsureCount)
+        assertTrue(result.failedRowNumbers.isEmpty())
     }
 
     @Test

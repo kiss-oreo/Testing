@@ -111,14 +111,20 @@ cancelled selections are handled without disabling the rest of the app.
 The AI tab includes a display-only fake-transaction test with an existing-category
 or **Unsure** result. CSV **Suggest categories** uses saved and current-review choices
 plus deterministic keyword rules first, even without a loaded model; only unresolved
-rows need local AI. The model is told whether each transaction is Income (money in)
-or Expense (money out). Suggestions use existing categories, one draft assignment per
-included row, and strict response validation. Users can override every draft; only
-the explicit Save button persists reviewed CSV rows. Prompt and raw-reply text are
-never logged or displayed; transaction contents are never logged.
+rows need local AI. Matching ignores capitalization and treats conservative English
+singular/plural forms as equivalent in keywords, saved-narration comparisons, and
+ledger search. Unresolved or unusable AI outcomes remain explicit **Unsure** drafts
+for review rather than guessed categories. The model is told whether each transaction
+is Income (money in) or Expense (money out). Suggestions use existing categories, one
+draft assignment per included row, and strict response validation. Users can override
+every draft; only the explicit Save button persists reviewed CSV rows. Prompt and
+raw-reply text are never logged or displayed; transaction contents are never logged.
 
-See [the phone test list](docs/local-ai-phone-tests.md). Phone tests have not yet
-been run, and this stage has not been merged.
+The fake 20-narration rules report is in
+[docs/category-rules-report.md](docs/category-rules-report.md). It reports 14 rules
+resolutions and 6 rows needing AI in the rules-only run; it is not an AI accuracy
+benchmark. See [the phone test list](docs/local-ai-phone-tests.md). Phone tests have
+not yet been run, and this stage has not been merged.
 
 ## Stage status and verification
 

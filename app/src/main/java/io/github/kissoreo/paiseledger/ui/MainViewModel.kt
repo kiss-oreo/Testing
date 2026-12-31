@@ -31,6 +31,7 @@ import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvReviewRules
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
+import io.github.kissoreo.paiseledger.domain.TextMatcher
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.io.IOException
 import java.time.LocalDate
@@ -121,15 +122,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _searchQuery,
         _selectedMonth
     ) { transactions, categories, budgets, query, month ->
-        val normalizedQuery = query.trim().lowercase()
-        val visible = if (normalizedQuery.isEmpty()) {
+        val visible = if (query.isBlank()) {
             transactions
         } else {
             transactions.filter { transaction ->
-                transaction.description.contains(normalizedQuery, ignoreCase = true) ||
-                    transaction.note.contains(normalizedQuery, ignoreCase = true) ||
-                    categories.firstOrNull { it.id == transaction.categoryId }?.name
-                        ?.contains(normalizedQuery, ignoreCase = true) == true
+                val categoryName = categories.firstOrNull { it.id == transaction.categoryId }?.name
+                TextMatcher.matchesAny(
+                    listOf(transaction.description, transaction.note, categoryName),
+                    query
+                )
             }
         }
         LedgerUiState(
@@ -696,27 +697,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 currentCoroutineContext().ensureActive()
                 _csvImport.update { current ->
-                    val applied = result.suggestions.size
+                    val categorized = result.suggestions.count { !it.unsure }
                     val unsure = result.unsureCount
+                    val failed = result.failedCount
+                    val needsAi = result.needsAiCount
                     val message = when {
-                        applied == 0 -> null
-                        !modelAvailable && result.failedCount > 0 ->
-                            "Deterministic drafts applied to $applied row(s); " +
-                                "${result.failedCount} row(s) need a loaded model. " +
-                                "Review or override them before saving."
-                        result.failedCount == 0 && unsure == 0 ->
-                            "Draft suggestions applied to $applied row(s). " +
-                                "Review or override them before saving."
-                        result.failedCount == 0 ->
-                            "Draft suggestions applied to $applied row(s); $unsure marked Unsure. " +
+                        result.suggestions.isEmpty() ->
+                            "No category drafts were needed. No rows were changed."
+                        failed > 0 && categorized == 0 ->
+                            "No confident category; $unsure row(s) marked Unsure" +
+                                (if (needsAi > 0) "; $needsAi row(s) need AI" else "") +
+                                ". Review or choose a category before saving."
+                        failed > 0 ->
+                            "Draft categories applied to $categorized row(s); $unsure row(s) marked Unsure; " +
+                                "$failed row(s) need AI/manual review. Review before saving."
+                        unsure > 0 ->
+                            "Draft suggestions applied to $categorized row(s); $unsure row(s) marked Unsure. " +
                                 "Choose categories before saving those rows."
-                        unsure == 0 ->
-                            "Draft suggestions applied to $applied row(s); " +
-                                "${result.failedCount} row(s) could not be suggested. " +
-                                "Review or override them before saving."
                         else ->
-                            "Draft suggestions applied to $applied row(s); $unsure marked Unsure; " +
-                                "${result.failedCount} row(s) could not be suggested. " +
+                            "Draft suggestions applied to $categorized row(s). " +
                                 "Review or override them before saving."
                     }
                     current.copy(
@@ -725,11 +724,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             result.suggestions
                         ),
                         isSuggesting = false,
-                        suggestionError = when {
-                            applied != 0 -> null
-                            !modelAvailable ->
-                                "No deterministic match. Load a model on the AI tab for the remaining rows. No rows were changed."
-                            else -> "The model response was not usable for any row. No rows were changed."
+                        suggestionError = if (failed > 0 && categorized == 0) {
+                            "No confident category. Rows are marked Unsure; review them or try again with a loaded model."
+                        } else {
+                            null
                         },
                         suggestionMessage = message
                     )
@@ -832,7 +830,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isRunning = false,
                             suggestedCategory = categoryName,
-                            error = null
+                            error = if (suggestion.unsure && result.failedCount > 0) {
+                                "No confident category; marked Unsure for review."
+                            } else {
+                                null
+                            }
                         )
                     }
                 }

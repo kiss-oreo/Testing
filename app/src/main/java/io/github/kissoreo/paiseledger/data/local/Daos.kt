@@ -14,15 +14,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY occurredOn DESC, id DESC")
     fun observeAll(): Flow<List<TransactionEntity>>
 
-    @Query(
-        """
-        SELECT t.* FROM transactions t
-        LEFT JOIN categories c ON c.id = t.categoryId
-        WHERE t.description LIKE :query OR t.note LIKE :query OR c.name LIKE :query
-        ORDER BY t.occurredOn DESC, t.id DESC
-        """
-    )
-    fun search(query: String): Flow<List<TransactionEntity>>
+    // Ledger search is performed by TextMatcher over observeAll(), including
+    // category names. Do not add a separate SQL LIKE search here: SQLite LIKE
+    // does not provide the app's singular/plural-equivalent semantics.
 
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun findById(id: Long): TransactionEntity?

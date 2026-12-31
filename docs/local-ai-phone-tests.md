@@ -1,11 +1,11 @@
-# Local AI phone test list — stage 1
+# Local AI phone test list — stages 1–2
 
-VersionCode **10** (`0.1.9-stage-1-review`) is the stage-1 review build. Use the
+VersionCode **11** (`0.1.10-stage-2-rules`) is the stage-2 review build. Use the
 signed `app-release.apk` from the latest successful Android CI artifact for PR #4
 (the artifact name is `paise-ledger-apks-<run-id>`). CI verifies the APK signature
 before upload. Check boxes record supplied results; unchecked items remain pending.
 Do not merge the PR until the results are reviewed and the user explicitly requests
-it. Stages 2–5 have not started.
+it. Stages 3–5 have not started.
 
 ## Setup and review editing
 
@@ -44,6 +44,19 @@ it. Stages 2–5 have not started.
 - [ ] Confirm one unresolved row is requested at a time; a bad reply does not discard
   valid drafts for other rows. Cancel leaves review rows unchanged.
 
+## Stage 2: deterministic matching and fake corpus
+
+- [ ] Search the ledger for `bill` and `bills` with different capitalization.
+  Confirm matching description, note, and category rows use the same singular/plural
+  behavior and that keyword rules do not match `billing` as `bill`.
+- [ ] Import the fake narrations in [the rules report](category-rules-report.md).
+  Confirm the rules-only suggestion run reports 14 deterministic category drafts,
+  6 rows needing AI, 6 explicit `Unsure` drafts, and no AI calls.
+- [ ] With no Recharge category, confirm `TNEB payment`, `Airtel recharge`, and
+  `Airtel recharges` are not guessed by deterministic rules and remain reviewable.
+- [ ] With a fake/stub AI response of `Unsure`, confirm no category ID is assigned.
+  Do not treat the fake corpus as a real-model accuracy test.
+
 ## Offline and privacy checks
 
 - [ ] Enable airplane mode and repeat model loading, fake test, CSV suggestions, manual
@@ -56,5 +69,5 @@ it. Stages 2–5 have not started.
   merged manifests.
 
 Record pass/fail and device/Android version for each item. No phone or emulator test
-of versionCode 10 has been run by the agent; all items above remain pending until the
+of versionCode 11 has been run by the agent; all items above remain pending until the
 user supplies results.
