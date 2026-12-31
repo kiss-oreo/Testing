@@ -7,11 +7,11 @@ merge the PR until the results are reviewed and the user explicitly requests it.
 
 ## Setup
 
-- [ ] Install the signed release APK on an arm64 Android phone (app min SDK 26).
-- [ ] Confirm the app opens with no model selected and all existing ledger/CSV
+- [x] Install the signed release APK on an arm64 Android phone (app min SDK 26).
+- [x] Confirm the app opens with no model selected and all existing ledger/CSV
   functions still work.
-- [ ] Confirm the bottom tabs are exactly **Dashboard, Txns, Budgets, AI, CSV**.
-- [ ] On **Budgets**, open **Manage categories**, add/rename/delete a test category,
+- [x] Confirm the bottom tabs are exactly **Dashboard, Txns, Budgets, AI, CSV**.
+- [x] On **Budgets**, open **Manage categories**, add/rename/delete a test category,
   and return to Budgets.
 
 ## Model selection and lifecycle
