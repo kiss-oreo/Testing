@@ -43,8 +43,16 @@ object CategorySuggestionPlanner {
             return decision(row, relatedHistory.map { it.categoryId }, validIds)
         }
 
+        // A refund is not evidence for the merchant's category. Only matching
+        // saved history above can override this guard.
+        if (AmbiguousNarrationRules.isRefund(description)) {
+            return CategorySuggestion(row.rowNumber, null, unsure = true)
+        }
+
         // Explicit editable rules take precedence over category-name substring
         // matching. If their target is absent or rules conflict, stay Unsure.
+        // They also identify known merchants in UPI narrations; an unrecognized
+        // UPI/person narration still remains Unsure below.
         val matchingRules = keywordRules.filter { rule ->
             rule.keywords.any { keyword -> TextMatcher.containsWords(description, keyword) }
         }
@@ -52,9 +60,9 @@ object CategorySuggestionPlanner {
             return keywordDecision(row, matchingRules, categories)
         }
 
-        // UPI/person payments and refund-like narrations are not safe to send to
-        // a fallback category model without history or an explicit rule.
-        if (AmbiguousNarrationRules.isAmbiguous(description)) {
+        // An unrecognized UPI narration may be a payment to a person. It is not
+        // safe to send it to a fallback category model without history/rule support.
+        if (AmbiguousNarrationRules.isUpi(description)) {
             return CategorySuggestion(row.rowNumber, null, unsure = true)
         }
 

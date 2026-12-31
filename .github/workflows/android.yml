@@ -32,7 +32,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Run unit and Room migration tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --stacktrace > "$RUNNER_TEMP/unit-tests.log" 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 scripts/gradle_test_diagnostics.py "$RUNNER_TEMP/unit-tests.log"
+          fi
+          exit "$status"
 
       - name: Run Android lint (NewApi)
         run: ./gradlew lintDebug --stacktrace

@@ -457,16 +457,24 @@ private fun CsvReviewCard(
                     categories.firstOrNull { it.id == categoryId }?.name
                 } ?: "Unsure"
                 Text(
-                    "AI - check: $proposedName",
+                    "AI - check",
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall
                 )
-                Button(
-                    onClick = onAcceptAi,
-                    enabled = enabled && aiProposal.categoryId != null,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Accept AI - check")
+                Text("Proposed category: $proposedName")
+                if (aiProposal.categoryId != null) {
+                    Button(
+                        onClick = onAcceptAi,
+                        enabled = enabled,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Accept AI - check")
+                    }
+                } else {
+                    Text(
+                        "Unsure: choose a category or edit this row before saving.",
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
             CsvCategoryPicker(
@@ -476,7 +484,7 @@ private fun CsvReviewCard(
                 placeholder = if (aiProposal != null) "AI - check" else "Unsure",
                 enabled = enabled
             )
-            if (aiProposal != null) {
+            if (aiProposal?.categoryId != null) {
                 Text(
                     "Accept or edit AI - check before saving row ${row.rowNumber}.",
                     color = MaterialTheme.colorScheme.error

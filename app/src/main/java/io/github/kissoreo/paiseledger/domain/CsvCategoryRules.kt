@@ -48,7 +48,7 @@ object CsvCategoryRules {
         }
 
     fun needsAiConfirmation(row: CsvReviewRow): Boolean =
-        row.included && row.aiProposal != null
+        row.included && row.aiProposal?.categoryId != null
 
     fun aiConfirmationRows(rows: List<CsvReviewRow>): List<Int> =
         rows.filter(::needsAiConfirmation).map { it.rowNumber }

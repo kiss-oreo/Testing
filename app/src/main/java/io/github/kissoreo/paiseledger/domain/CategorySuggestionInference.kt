@@ -22,6 +22,12 @@ data class CategorySuggestionResult(
 
     val aiCheckCount: Int
         get() = suggestions.count { it.origin == CategorySuggestionOrigin.AI }
+
+    /** Only an actual category guess needs the Accept action; AI Unsure does not. */
+    val aiGuessCount: Int
+        get() = suggestions.count {
+            it.origin == CategorySuggestionOrigin.AI && !it.unsure
+        }
 }
 
 /**

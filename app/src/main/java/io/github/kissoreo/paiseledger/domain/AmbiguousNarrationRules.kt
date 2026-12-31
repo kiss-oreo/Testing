@@ -11,19 +11,22 @@ object AmbiguousNarrationRules {
         "refund", "refunds", "reversal", "reversed", "chargeback", "chargebacks", "cashback"
     )
 
-    fun isAmbiguous(description: String): Boolean {
-        val tokens = description
-            .lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
-            .trim()
-            .split(' ')
-            .filter { it.isNotBlank() }
-        val upi = tokens.any { TextMatcher.tokensEquivalent(it, "upi") }
-        val refund = tokens.any { token ->
+    fun isRefund(description: String): Boolean {
+        val tokens = tokens(description)
+        return tokens.any { token ->
             refundWords.any { TextMatcher.tokensEquivalent(token, it) }
         }
-        // Conservative fallback: an unrecognized UPI narration may be a payment
-        // to a person. It stays Unsure unless history or an explicit rule resolves it.
-        return upi || refund
     }
+
+    fun isUpi(description: String): Boolean =
+        tokens(description).any { TextMatcher.tokensEquivalent(it, "upi") }
+
+    fun isAmbiguous(description: String): Boolean = isUpi(description) || isRefund(description)
+
+    private fun tokens(description: String): List<String> = description
+        .lowercase(Locale.ROOT)
+        .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+        .trim()
+        .split(' ')
+        .filter { it.isNotBlank() }
 }

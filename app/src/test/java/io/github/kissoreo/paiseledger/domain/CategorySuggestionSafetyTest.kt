@@ -150,6 +150,21 @@ class CategorySuggestionSafetyTest {
     }
 
     @Test
+    fun `refund stays Unsure even when its merchant has a keyword rule`() = runTest {
+        var calls = 0
+        val inference = CategorySuggestionInference { _, _ ->
+            calls++
+            "Food"
+        }
+
+        val result = inference.run(listOf(row(1, "Restaurant refund")), categories)
+
+        assertEquals(0, calls)
+        assertTrue(result.suggestions.single().unsure)
+        assertEquals(CategorySuggestionOrigin.RULE, result.suggestions.single().origin)
+    }
+
+    @Test
     fun `reversed category order detects bias and returns Unsure`() = runTest {
         val prompts = mutableListOf<String>()
         val grammars = mutableListOf<String>()
@@ -181,6 +196,24 @@ class CategorySuggestionSafetyTest {
 
         assertNull(accepted.single().categoryId)
         assertEquals(proposed.aiProposal, accepted.single().aiProposal)
+        assertTrue(CsvCategoryRules.aiConfirmationRows(listOf(proposed)).isEmpty())
+        assertEquals(listOf(1), CsvCategoryRules.missingCategoryRows(listOf(proposed)))
+    }
+
+    @Test
+    fun `AI Unsure is labelled but is not an acceptance proposal`() = runTest {
+        val inference = CategorySuggestionInference { _, _ -> "Unsure" }
+
+        val result = inference.run(listOf(row(1, "Unknown narration")), categories)
+        val proposed = CategorySuggestionRules.applySuggestions(
+            listOf(row(1, "Unknown narration")),
+            result.suggestions
+        )
+
+        assertEquals(CategorySuggestionOrigin.AI, result.suggestions.single().origin)
+        assertEquals(AiCategoryProposal(null), proposed.single().aiProposal)
+        assertTrue(CsvCategoryRules.aiConfirmationRows(proposed).isEmpty())
+        assertEquals(listOf(1), CsvCategoryRules.missingCategoryRows(proposed))
     }
 
     @Test

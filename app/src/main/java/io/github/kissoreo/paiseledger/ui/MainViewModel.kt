@@ -755,6 +755,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         !it.unsure && it.origin == CategorySuggestionOrigin.RULE
                     }
                     val aiChecks = result.aiCheckCount
+                    val aiGuesses = result.aiGuessCount
                     val unsure = result.unsureCount
                     val failed = result.failedCount
                     val needsAi = result.needsAiCount
@@ -763,10 +764,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             "No category drafts were needed. No rows were changed."
                         aiChecks > 0 && failed > 0 ->
                             "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks; " +
-                                "$failed AI response(s) need review. Accept or edit AI - check before saving."
+                                "$failed AI response(s) need review. Accept proposed categories " +
+                                "or edit AI - check rows before saving."
                         aiChecks > 0 ->
-                            "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks. " +
-                                "Tap Accept AI - check before saving those rows."
+                            "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks " +
+                                "($aiGuesses category proposal(s)). Accept proposals before saving; " +
+                                "Unsure rows need a category."
                         failed > 0 && ruleDrafts == 0 ->
                             "No confident category; $unsure row(s) marked Unsure" +
                                 (if (needsAi > 0) "; $needsAi row(s) need AI" else "") +
