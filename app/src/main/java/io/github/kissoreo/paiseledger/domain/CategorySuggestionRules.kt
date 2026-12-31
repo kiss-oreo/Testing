@@ -168,31 +168,27 @@ object CategorySuggestionRules {
         val trimmed = response.trim()
         val forms = linkedSetOf<String>()
 
-        fun add(value: String) {
-            forms += value
-            forms += value.trim()
+        // Remove at most one stop outside the complete reply, then at most one
+        // matching quote pair, then at most one stop inside that pair. This
+        // accepts "Food". and "Food." without repeatedly stripping "Food..".
+        val outerVariants = mutableListOf(trimmed)
+        if (trimmed.endsWith(".")) {
+            outerVariants += trimmed.dropLast(1).trim()
         }
-
-        fun addWithQuotes(value: String) {
-            add(value)
-            if (value.endsWith(".")) {
-                add(value.dropLast(1).trim())
-            }
+        for (outer in outerVariants) {
+            val quotedVariants = mutableListOf(outer)
             for (quote in quotes) {
-                if (value.length >= 2 && value.first() == quote && value.last() == quote) {
-                    val inner = value.substring(1, value.length - 1).trim()
-                    add(inner)
-                    if (inner.endsWith(".")) {
-                        add(inner.dropLast(1).trim())
-                    }
+                if (outer.length >= 2 && outer.first() == quote && outer.last() == quote) {
+                    quotedVariants += outer.substring(1, outer.length - 1).trim()
                 }
             }
-        }
-
-        addWithQuotes(trimmed)
-        if (trimmed.endsWith(".")) {
-            // Also handle a full stop outside the closing quote: "Food".
-            addWithQuotes(trimmed.dropLast(1).trim())
+            for (quoted in quotedVariants) {
+                forms += quoted
+                forms += quoted.trim()
+                if (quoted.endsWith(".")) {
+                    forms += quoted.dropLast(1).trim()
+                }
+            }
         }
         return forms
     }

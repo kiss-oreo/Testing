@@ -51,6 +51,8 @@ class CategorySuggestionRulesTest {
             "I chose Food",
             "2: Food",
             "Food Transport",
+            "Food..",
+            "\"Food\"..",
             "",
             "Food\nTransport"
         )
