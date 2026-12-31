@@ -47,6 +47,12 @@ jobs:
           unzip -l "$apk" | grep 'libpaise_ledger_privacy.so'
           unzip -l "$apk" | grep 'libpaise_ledger_model.so'
 
+      - name: Verify constrained category native bridge
+        run: |
+          apk=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$apk"
+          python3 scripts/audit_category_native.py "$apk"
+
       - name: Audit published local model AAR
         run: |
           aar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/dev.ffmpegkit-maintained/llama-android/0.1.1" -name 'llama-android-0.1.1.aar' -print -quit)

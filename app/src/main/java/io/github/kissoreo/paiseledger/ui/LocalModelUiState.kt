@@ -42,5 +42,7 @@ data class FakeTransactionTestState(
     val isRunning: Boolean = false,
     val suggestedCategory: String? = null,
     val elapsedMillis: Long? = null,
-    val error: String? = null
+    val error: String? = null,
+    /** Raw reply is displayed only in the AI fake-transaction test card. */
+    val rawReply: String? = null
 )

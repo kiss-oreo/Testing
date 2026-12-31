@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import dev.ffmpegkit.llama.LlamaConfig
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionRules
 import java.io.IOException
 import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +108,13 @@ class LocalModelManager(context: Context) {
         seed: Int
     ): String
 
+    private external fun nativeCompleteCategory(
+        handle: Long,
+        prompt: String,
+        grammar: String,
+        maxTokens: Int
+    ): String
+
     private external fun nativeReleaseModel(handle: Long)
     private external fun nativeLastDiagnostic(): String
 
@@ -124,13 +132,33 @@ class LocalModelManager(context: Context) {
                     MODEL_CONFIG.topK,
                     MODEL_CONFIG.seed
                 )
-                val result = JSONObject(json)
-                if (result.has("error")) {
-                    throw IOException("Native inference failed")
-                }
-                result.optString("text")
+                nativeText(json)
             }
         }
+    }
+
+    /** Runs a chat-templated, category-constrained completion with a bounded reply. */
+    suspend fun completeCategory(prompt: String, grammar: String): String {
+        val handle = nativeHandle ?: throw IllegalStateException("Model is not loaded")
+        return withContext(NonCancellable) {
+            withContext(Dispatchers.Default) {
+                val json = nativeCompleteCategory(
+                    handle,
+                    prompt,
+                    grammar,
+                    CategorySuggestionRules.MAX_REPLY_TOKENS
+                )
+                nativeText(json)
+            }
+        }
+    }
+
+    private fun nativeText(json: String): String {
+        val result = JSONObject(json)
+        if (result.has("error")) {
+            throw IOException("Native inference failed")
+        }
+        return result.optString("text")
     }
 
     suspend fun unload() = withContext(Dispatchers.IO) { close() }

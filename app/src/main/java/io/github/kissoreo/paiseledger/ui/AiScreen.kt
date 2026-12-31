@@ -157,6 +157,12 @@ fun AiScreen(
                 fakeTest.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
+                fakeTest.rawReply?.let { reply ->
+                    Text(
+                        "Raw model reply (AI test only):\n$reply",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 fakeTest.suggestedCategory?.let { category ->
                     Text("Suggested category: $category", style = MaterialTheme.typography.titleMedium)
                 }

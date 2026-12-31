@@ -16,8 +16,9 @@ import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
 import io.github.kissoreo.paiseledger.domain.CategoryRules
-import io.github.kissoreo.paiseledger.domain.CategorySuggestion
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionException
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionInference
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionResult
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionRules
 import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvDuplicates
@@ -88,6 +89,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val csvImportRepository = CsvImportRepository(database)
     private val modelFileInspector = LocalModelFileInspector(application)
     private val modelManager = LocalModelManager(application)
+    private val categoryInference = CategorySuggestionInference { prompt, grammar ->
+        modelManager.completeCategory(prompt, grammar)
+    }
     private val modelPreferences = application.getSharedPreferences(
         "local_model_selection",
         android.content.Context.MODE_PRIVATE
@@ -628,15 +632,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         launchModelOperation {
             try {
-                val suggestions = inferCategories(rows, categories)
+                val result = inferCategories(rows, categories)
                 currentCoroutineContext().ensureActive()
                 _csvImport.update { current ->
+                    val applied = result.suggestions.size
+                    val message = when {
+                        applied == 0 -> null
+                        result.failedCount == 0 ->
+                            "Draft suggestions applied to $applied row(s). " +
+                                "Review or override them before saving."
+                        else ->
+                            "Draft suggestions applied to $applied row(s); " +
+                                "${result.failedCount} row(s) could not be suggested. " +
+                                "Review or override them before saving."
+                    }
                     current.copy(
-                        rows = CategorySuggestionRules.applySuggestions(current.rows, suggestions),
+                        rows = CategorySuggestionRules.applySuggestions(
+                            current.rows,
+                            result.suggestions
+                        ),
                         isSuggesting = false,
-                        suggestionError = null,
-                        suggestionMessage = "Draft suggestions applied to ${suggestions.size} row(s). " +
-                            "Review or override them before saving."
+                        suggestionError = if (applied == 0) {
+                            "The model response was not usable for any row. No rows were changed."
+                        } else {
+                            null
+                        },
+                        suggestionMessage = message
                     )
                 }
                 finishInference()
@@ -698,24 +719,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         if (!beginModelOperation("Testing fake transaction")) return
         _fakeTestState.update {
-            it.copy(isRunning = true, suggestedCategory = null, elapsedMillis = null, error = null)
+            it.copy(
+                isRunning = true,
+                suggestedCategory = null,
+                elapsedMillis = null,
+                error = null,
+                rawReply = null
+            )
         }
 
         launchModelOperation {
             val startedAt = System.nanoTime()
             try {
-                val suggestions = inferCategories(listOf(row), categories)
+                val result = inferCategories(listOf(row), categories) { _, reply ->
+                    _fakeTestState.update { it.copy(rawReply = reply) }
+                }
                 currentCoroutineContext().ensureActive()
-                val categoryId = suggestions.single().categoryId
-                val categoryName = categories.first { it.id == categoryId }.name
-                val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000L
-                _fakeTestState.update {
-                    it.copy(
-                        isRunning = false,
-                        suggestedCategory = categoryName,
-                        elapsedMillis = elapsedMillis,
-                        error = null
-                    )
+                val suggestion = result.suggestions.singleOrNull()
+                if (suggestion == null) {
+                    _fakeTestState.update {
+                        it.copy(
+                            isRunning = false,
+                            suggestedCategory = null,
+                            elapsedMillis = null,
+                            error = "The model did not return a usable existing category."
+                        )
+                    }
+                } else {
+                    val categoryName = categories.first { it.id == suggestion.categoryId }.name
+                    val elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000L
+                    _fakeTestState.update {
+                        it.copy(
+                            isRunning = false,
+                            suggestedCategory = categoryName,
+                            elapsedMillis = elapsedMillis,
+                            error = null
+                        )
+                    }
                 }
                 finishInference()
             } catch (_: CancellationException) {
@@ -772,19 +812,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun inferCategories(
         rows: List<CsvReviewRow>,
-        categories: List<CategoryChoice>
-    ): List<CategorySuggestion> {
-        val result = mutableListOf<CategorySuggestion>()
-        rows.chunked(CategorySuggestionRules.ROWS_PER_PROMPT).forEach { batch ->
-            currentCoroutineContext().ensureActive()
-            val response = modelManager.complete(
-                CategorySuggestionRules.prompt(batch, categories)
-            )
-            currentCoroutineContext().ensureActive()
-            result += CategorySuggestionRules.parse(response, batch, categories)
-        }
-        return result
-    }
+        categories: List<CategoryChoice>,
+        onReply: (rowNumber: Int, reply: String) -> Unit = { _, _ -> }
+    ): CategorySuggestionResult = categoryInference.run(rows, categories, onReply)
 
     private fun beginModelOperation(operation: String): Boolean {
         if (_modelState.value.isBusy) return false
