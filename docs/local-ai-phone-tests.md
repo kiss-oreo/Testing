@@ -1,9 +1,14 @@
 # Local AI phone test list
 
-These tests are **not yet run**. Use the signed `app-release.apk` from the latest
-successful Android CI artifact for this PR (the artifact name is
-`paise-ledger-apks-<run-id>`). CI verifies the APK signature before upload. Do not
-merge the PR until the results are reviewed and the user explicitly requests it.
+Check boxes record supplied results; unchecked items remain pending. Use the signed
+`app-release.apk` from the latest successful Android CI artifact for this PR (the
+artifact name is `paise-ledger-apks-<run-id>`). CI verifies the APK signature before
+upload. Do not merge the PR until the results are reviewed and the user explicitly
+requests it.
+
+The previous path-based load of **qwen2.5-0.5b Q8 (676 MB)** passed file checks but
+failed to load. VersionCode 7 adds a native descriptor-load fallback and an on-screen
+numeric diagnostic for that failure.
 
 ## Setup
 
@@ -13,6 +18,16 @@ merge the PR until the results are reviewed and the user explicitly requests it.
 - [x] Confirm the bottom tabs are exactly **Dashboard, Txns, Budgets, AI, CSV**.
 - [x] On **Budgets**, open **Manage categories**, add/rename/delete a test category,
   and return to Budgets.
+
+## Descriptor load diagnostic (versionCode 7)
+
+- [ ] Install the new signed release APK and select **qwen2.5-0.5b Q8 (676 MB)** on
+  **AI**, then press **Load**.
+- [ ] Record only the on-screen **Native diagnostic** fields: `stage`, `errno`,
+  `fallback_stage`, `fallback_errno`, `total_ram_bytes`, and `free_ram_bytes`.
+  Do not include a URI, model path, file contents, prompt, or transaction text.
+- [ ] Confirm the descriptor fallback loads and unloads with context size **2048**,
+  without copying the model or requesting all-files access.
 
 ## Model selection and lifecycle
 
@@ -61,5 +76,5 @@ merge the PR until the results are reviewed and the user explicitly requests it.
   analytics, advertising, or network-state permission. CI also audits the published
   AAR and merged manifests.
 
-Record pass/fail and device/Android version for each item. Phone testing remains
-pending until the user supplies those results.
+Record pass/fail and device/Android version for each item. Unchecked items and the
+new descriptor-load result remain pending until the user supplies those results.

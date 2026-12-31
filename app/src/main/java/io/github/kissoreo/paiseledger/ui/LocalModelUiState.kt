@@ -19,7 +19,8 @@ data class LocalModelUiState(
     val isBusy: Boolean = false,
     val isCancelling: Boolean = false,
     val operation: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val diagnostic: String? = null
 ) {
     val canLoad: Boolean
         get() = uri != null && selectionValid && !isLoaded && !isBusy

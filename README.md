@@ -96,13 +96,16 @@ analytics, advertising, or network-state permission.
 
 Choose a GGUF with Android's document picker. The app takes persistable read
 access, revalidates a saved selection after process restart, and keeps the document
-at its original URI. It passes a read-only `/proc/self/fd/...` descriptor path to
-the native engine and never copies the model. Before loading, the app installs a
-no-op callback for llama.cpp/GGML logging and fails closed if that public hook is
-unavailable. The limit is 1 GiB. Load, Unload, Remove, and cooperative Cancel are
-available; cancellation cannot forcibly stop a
-native call in this wrapper. Missing, invalid, oversized, and cancelled selections
-are handled without disabling the rest of the app.
+at its original URI. The native bridge duplicates the already-open descriptor with
+`dup`/`fdopen` and calls the pinned `llama_model_load_from_file_ptr` loader; it does
+not reopen a model path or copy the model. The inference context is limited to 2048
+tokens. The AI screen shows fixed native diagnostics containing only stage names,
+numeric errno values, and total/free RAM bytes—never a URI, model path, or file
+content. Before loading, the app installs a no-op callback for llama.cpp/GGML
+logging and fails closed if that public hook is unavailable. The limit is 1 GiB.
+Load, Unload, Remove, and cooperative Cancel are available; cancellation cannot
+forcibly stop a native call in this wrapper. Missing, invalid, oversized, and
+cancelled selections are handled without disabling the rest of the app.
 
 The AI tab includes a display-only fake-transaction test with an existing-category
 result and elapsed time. CSV **Suggest categories** is enabled only when the model

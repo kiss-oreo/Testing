@@ -434,7 +434,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isBusy = true,
                 isCancelling = false,
                 operation = "Opening model",
-                error = null
+                error = null,
+                diagnostic = null
             )
         }
         launchModelOperation {
@@ -494,7 +495,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = null
+                        error = null,
+                        diagnostic = modelManager.diagnostic
                     )
                 }
             } catch (_: CancellationException) {
@@ -510,7 +512,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = null
+                        error = null,
+                        diagnostic = modelManager.diagnostic
                     )
                 }
                 _message.value = "Model load cancelled."
@@ -525,7 +528,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         isBusy = false,
                         isCancelling = false,
                         operation = null,
-                        error = modelErrorMessage(error)
+                        error = modelErrorMessage(error),
+                        diagnostic = modelManager.diagnostic
                     )
                 }
             } finally {

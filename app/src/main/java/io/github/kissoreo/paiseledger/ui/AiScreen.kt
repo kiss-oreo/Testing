@@ -84,6 +84,13 @@ fun AiScreen(
                 model.error?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
+                model.diagnostic?.let {
+                    Text(
+                        "Native diagnostic: $it",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
                 Button(
                     onClick = onPickModel,
                     enabled = !model.isBusy && !model.isLoaded,

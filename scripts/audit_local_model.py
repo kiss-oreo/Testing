@@ -51,6 +51,9 @@ ARCHITECTURE_MARKERS = {
     "qwen3.5": b"qwen35",
 }
 
+FILE_LOADER_SYMBOL = b"llama_model_load_from_file_ptr"
+WRAPPER_COMPLETE_SYMBOL = b"Java_dev_ffmpegkit_llama_LlamaJNI_nativeComplete"
+
 REVIEWED_DEBUG_LOG_FORMATS = {
     b"FF: (%ld %ld %ld) '%s'": "tokenizer raw-text debug log",
     b"FL: (%ld %ld) '%s'": "tokenizer raw-text debug log",
@@ -98,13 +101,14 @@ def scan_bytes(
 
 def scan_aar(
     aar_path: Path,
-) -> tuple[set[str], list[str], list[str], list[str], bool, set[str]]:
+) -> tuple[set[str], list[str], list[str], list[str], bool, set[str], set[str]]:
     permissions_found: set[str] = set()
     findings: list[str] = []
     reviewed_findings: list[str] = []
     native_entries: list[str] = []
     notice_entries: list[str] = []
     architecture_markers_found: set[str] = set()
+    native_symbols_found: set[str] = set()
     logging_hook_available = False
 
     with zipfile.ZipFile(aar_path) as aar:
@@ -125,6 +129,15 @@ def scan_aar(
                     for architecture, marker in ARCHITECTURE_MARKERS.items():
                         if marker in native_bytes:
                             architecture_markers_found.add(architecture)
+                    if FILE_LOADER_SYMBOL in native_bytes:
+                        native_symbols_found.add("FILE*_loader")
+                    else:
+                        findings.append("pinned FILE* model loader is unavailable")
+                if name.endswith("libllama_jni.so"):
+                    if WRAPPER_COMPLETE_SYMBOL in native_bytes:
+                        native_symbols_found.add("wrapper_inference")
+                    else:
+                        findings.append("wrapper inference entry point is unavailable")
             elif name.endswith("NOTICE") or name.endswith("NOTICES.txt"):
                 notice_entries.append(name)
 
@@ -151,6 +164,7 @@ def scan_aar(
         reviewed_findings,
         logging_hook_available,
         architecture_markers_found,
+        native_symbols_found,
     )
 
 
@@ -172,6 +186,7 @@ def main() -> int:
             reviewed_findings,
             logging_hook_available,
             architecture_markers_found,
+            native_symbols_found,
         ) = scan_aar(aar_path)
     except (OSError, ValueError, ET.ParseError, zipfile.BadZipFile) as error:
         report_error(f"cannot inspect published AAR: {type(error).__name__}: {error}")
@@ -197,6 +212,10 @@ def main() -> int:
     report_notice(
         "bundled architecture markers: "
         + (", ".join(sorted(architecture_markers_found)) or "none found")
+    )
+    report_notice(
+        "required native symbols: "
+        + (", ".join(sorted(native_symbols_found)) or "none found")
     )
     for finding in reviewed_findings:
         report_notice("reviewed guarded debug signature: " + finding)

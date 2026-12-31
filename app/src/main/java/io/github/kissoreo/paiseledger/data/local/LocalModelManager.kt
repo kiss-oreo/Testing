@@ -3,10 +3,9 @@ package io.github.kissoreo.paiseledger.data.local
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import dev.ffmpegkit.llama.Llama
 import dev.ffmpegkit.llama.LlamaConfig
-import dev.ffmpegkit.llama.LlamaModel
 import java.io.IOException
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -14,40 +13,58 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Owns the native model and its read-only descriptor.
+ * Owns the native model, its inference context, and the read-only SAF descriptor.
  *
- * llama.cpp's Android API accepts a filesystem path. `/proc/self/fd/N` is a path to
- * the already selected document, not a copy. Keeping the descriptor open for the
- * lifetime of the native model also keeps the original document alive while it loads.
+ * The native bridge duplicates the already-open descriptor and uses llama.cpp's
+ * FILE* loader. It never asks the native engine to reopen a model path and never
+ * copies the document into app storage.
  */
 class LocalModelManager(context: Context) {
     private val resolver = context.contentResolver
-    private var model: LlamaModel? = null
+    private var nativeHandle: Long? = null
     private var modelDescriptor: ParcelFileDescriptor? = null
     private var nativeLoggingDisabled = false
+
+    /** Fixed numeric native diagnostics; never a URI, model path, or file content. */
+    var diagnostic: String? = null
+        private set
 
     suspend fun load(uri: Uri) {
         ensureNativeLoggingDisabled()
         close()
+        diagnostic = null
         val descriptor = withContext(Dispatchers.IO) {
             resolver.openFileDescriptor(uri, "r")
                 ?: throw IOException("The selected model could not be opened")
         }
-        var loaded: LlamaModel? = null
+        var handle = 0L
         try {
-            val path = "/proc/self/fd/${descriptor.fd}"
             // The published wrapper has no native cancellation callback. Keep this
             // critical section non-cancellable so a cancelled coroutine cannot lose
             // a native handle; the caller observes cancellation immediately after it.
-            loaded = withContext(NonCancellable) {
-                Llama.loadModel(path, MODEL_CONFIG)
+            handle = withContext(NonCancellable) {
+                withContext(Dispatchers.Default) {
+                    nativeLoadModel(
+                        descriptor.fd,
+                        MODEL_CONFIG.contextSize,
+                        MODEL_CONFIG.threads,
+                        MODEL_CONFIG.gpuLayers
+                    )
+                }
+            }
+            diagnostic = nativeLastDiagnostic()
+            if (handle == 0L) {
+                throw LocalModelFileException.load()
             }
             currentCoroutineContext().ensureActive()
+            nativeHandle = handle
             modelDescriptor = descriptor
-            model = loaded
+            handle = 0L // Ownership transferred to the manager.
         } catch (error: Throwable) {
-            loaded?.let { candidate ->
-                withContext(NonCancellable) { Llama.releaseModel(candidate) }
+            if (handle != 0L) {
+                withContext(NonCancellable) {
+                    runCatching { nativeReleaseModel(handle) }
+                }
             }
             withContext(NonCancellable) { runCatching { descriptor.close() } }
             throw error
@@ -62,7 +79,9 @@ class LocalModelManager(context: Context) {
         for (library in listOf("ggml-base", "ggml-cpu", "ggml", "llama")) {
             runCatching { System.loadLibrary(library) }
         }
+        System.loadLibrary("llama_jni")
         System.loadLibrary("paise_ledger_privacy")
+        System.loadLibrary("paise_ledger_model")
         if (!disableNativeLogging()) {
             throw IllegalStateException("Native logging protection is unavailable")
         }
@@ -70,11 +89,47 @@ class LocalModelManager(context: Context) {
     }
 
     private external fun disableNativeLogging(): Boolean
+    private external fun nativeLoadModel(
+        fd: Int,
+        contextSize: Int,
+        threads: Int,
+        gpuLayers: Int
+    ): Long
+
+    private external fun nativeComplete(
+        handle: Long,
+        prompt: String,
+        systemPrompt: String,
+        maxTokens: Int,
+        temperature: Float,
+        topP: Float,
+        topK: Int,
+        seed: Int
+    ): String
+
+    private external fun nativeReleaseModel(handle: Long)
+    private external fun nativeLastDiagnostic(): String
 
     suspend fun complete(prompt: String): String {
-        val current = model ?: throw IllegalStateException("Model is not loaded")
+        val handle = nativeHandle ?: throw IllegalStateException("Model is not loaded")
         return withContext(NonCancellable) {
-            Llama.complete(current, prompt, maxTokens = MAX_TOKENS).text
+            withContext(Dispatchers.Default) {
+                val json = nativeComplete(
+                    handle,
+                    prompt,
+                    "",
+                    MAX_TOKENS,
+                    MODEL_CONFIG.temperature,
+                    MODEL_CONFIG.topP,
+                    MODEL_CONFIG.topK,
+                    MODEL_CONFIG.seed
+                )
+                val result = JSONObject(json)
+                if (result.has("error")) {
+                    throw IOException("Native inference failed")
+                }
+                result.optString("text")
+            }
         }
     }
 
@@ -82,12 +137,12 @@ class LocalModelManager(context: Context) {
 
     /** Idempotent and safe to call after a failed or cancelled load. */
     fun close() {
-        val oldModel = model
+        val oldHandle = nativeHandle
         val oldDescriptor = modelDescriptor
-        model = null
+        nativeHandle = null
         modelDescriptor = null
         try {
-            oldModel?.let { Llama.releaseModel(it) }
+            oldHandle?.let { nativeReleaseModel(it) }
         } finally {
             runCatching { oldDescriptor?.close() }
         }
@@ -95,7 +150,7 @@ class LocalModelManager(context: Context) {
 
     private companion object {
         val MODEL_CONFIG = LlamaConfig(
-            contextSize = 4_096,
+            contextSize = 2_048,
             threads = 2,
             gpuLayers = 0,
             temperature = 0f,

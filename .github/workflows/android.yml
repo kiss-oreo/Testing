@@ -45,6 +45,7 @@ jobs:
           apk=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -n "$apk"
           unzip -l "$apk" | grep 'libpaise_ledger_privacy.so'
+          unzip -l "$apk" | grep 'libpaise_ledger_model.so'
 
       - name: Audit published local model AAR
         run: |
