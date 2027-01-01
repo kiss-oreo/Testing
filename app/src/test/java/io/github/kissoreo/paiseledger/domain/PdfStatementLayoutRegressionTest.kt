@@ -108,18 +108,57 @@ class PdfStatementLayoutRegressionTest {
     }
 
     @Test
-    fun `canara metadata and balance rows are not transactions or unreadable`() {
-        val result = canaraWithClosing("10.00")
+    fun `axis reads all 162 multiline rows with merged numeric cells`() {
+        val rows = mutableListOf(
+            axisHeader(),
+            row(35f, cell("15-01-2026", 20f), cell("Opening Balance", 160f), cell(".00", 480f))
+        )
+        repeat(162) { index ->
+            val y = 50f + index * 40f
+            val balance = fakeAmount((index + 1) * 1_019L)
+            rows += row(y, cell("Fake merchant", 160f))
+            rows += row(y + 8f, cell("remark line one", 160f))
+            rows += row(
+                y + 16f,
+                cell("16-01-2026", 20f),
+                cell("12345", 90f),
+                cell("remark line two", 160f),
+                cell("10.19 $balance 1595", 380f, width = 200f)
+            )
+        }
+        val closing = fakeAmount(162 * 1_019L)
+        rows += row(50f + 162 * 40f + 10f, cell("Closing Balance", 160f), cell(closing, 480f))
 
-        assertEquals(1, result.transactions.size)
+        val result = PdfStatementParser.parse(
+            document(page(1, *rows.toTypedArray())),
+            PdfBank.AXIS
+        )
+
+        assertEquals(162, result.transactions.size)
         assertEquals(0, result.unreadableRows.size)
-        assertEquals(1, result.rowsFound)
-        assertEquals(1, result.rowsRead)
+        assertEquals(162, result.rowsFound)
+        assertEquals(162, result.rowsRead)
+        assertEquals(0, result.rowsUnreadable)
+        assertEquals(165_078L, result.reconciliation?.creditsPaise)
+        assertEquals(0L, result.reconciliation?.debitsPaise)
+        assertEquals(165_078L, result.reconciliation?.closingBalancePaise)
+        assertEquals(true, result.reconciliation?.matches)
+        assertTrue(result.balanceWarnings.isEmpty())
+    }
+
+    @Test
+    fun `canara metadata and balance rows are not transactions or unreadable`() {
+        val result = canaraWithClosing("8.00")
+
+        assertEquals(2, result.transactions.size)
+        assertEquals(0, result.unreadableRows.size)
+        assertEquals(2, result.rowsFound)
+        assertEquals(2, result.rowsRead)
         assertEquals(0, result.rowsUnreadable)
         assertEquals(0L, result.reconciliation?.openingBalancePaise)
         assertEquals(1_000L, result.reconciliation?.creditsPaise)
-        assertEquals(0L, result.reconciliation?.debitsPaise)
-        assertEquals(1_000L, result.reconciliation?.closingBalancePaise)
+        assertEquals(200L, result.reconciliation?.debitsPaise)
+        assertEquals(800L, result.reconciliation?.closingBalancePaise)
         assertEquals(true, result.reconciliation?.matches)
         assertTrue(result.reviewRows().none { it.unreadable })
     }
@@ -128,11 +167,17 @@ class PdfStatementLayoutRegressionTest {
     fun `canara reconciliation reports a mismatch without deleting rows`() {
         val result = canaraWithClosing("9.00")
 
-        assertEquals(1, result.transactions.size)
+        assertEquals(2, result.transactions.size)
         assertEquals(0, result.unreadableRows.size)
         assertEquals(false, result.reconciliation?.matches)
         assertTrue(result.reconciliation?.displayText().orEmpty().contains("NO"))
-        assertEquals(1, result.reviewRows().count { it.included })
+        assertEquals(2, result.reviewRows().count { it.included })
+    }
+
+    private fun fakeAmount(paise: Long): String {
+        val rupees = paise / 100L
+        val fraction = (paise % 100L).toString().padStart(2, '0')
+        return "$rupees.$fraction"
     }
 
     private fun canaraWithClosing(closing: String): PdfStatementResult = PdfStatementParser.parse(
@@ -156,9 +201,16 @@ class PdfStatementLayoutRegressionTest {
                     cell("10.00", 300f),
                     cell("10.00", 500f)
                 ),
-                row(78f, cell("Closing Balance", 100f), cell(closing, 500f)),
-                row(86f, cell("Account No: FAKE123", 100f)),
-                row(94f, cell("Phone: 9876543210", 100f))
+                row(
+                    72f,
+                    cell("17-01-2026", 20f),
+                    cell("Fake withdrawal", 100f),
+                    cell("2.00", 400f),
+                    cell("8.00", 500f)
+                ),
+                row(84f, cell("Closing Balance", 100f), cell(closing, 500f)),
+                row(92f, cell("Account No: FAKE123", 100f)),
+                row(100f, cell("Phone: 9876543210", 100f))
             )
         ),
         PdfBank.CANARA
