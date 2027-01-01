@@ -20,6 +20,9 @@ class MainActivity : ComponentActivity() {
                 val ledgerViewModel: MainViewModel = viewModel()
                 val state by ledgerViewModel.uiState.collectAsStateWithLifecycle()
                 val csvState by ledgerViewModel.csvImportState.collectAsStateWithLifecycle()
+                val modelState by ledgerViewModel.modelState.collectAsStateWithLifecycle()
+                val fakeTestState by ledgerViewModel.fakeTestState.collectAsStateWithLifecycle()
+                val keywordRules by ledgerViewModel.keywordRules.collectAsStateWithLifecycle()
                 val message by ledgerViewModel.message.collectAsStateWithLifecycle()
                 val csvPicker = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -38,12 +41,22 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                val modelPicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    // A null result is a normal picker cancellation; leave the app usable.
+                    if (uri != null) ledgerViewModel.selectModel(uri)
+                }
                 MainScreen(
                     viewModel = ledgerViewModel,
                     state = state,
                     csvState = csvState,
+                    modelState = modelState,
+                    fakeTestState = fakeTestState,
+                    keywordRules = keywordRules,
                     message = message,
-                    onPickCsv = { csvPicker.launch(arrayOf("*/*")) }
+                    onPickCsv = { csvPicker.launch(arrayOf("*/*")) },
+                    onPickModel = { modelPicker.launch(arrayOf("*/*")) }
                 )
             }
         }

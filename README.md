@@ -2,9 +2,10 @@
 
 A fresh, offline-first Android personal-finance app. The ledger contains INR/paise
 money handling, categories, monthly budgets, dashboard, and non-destructive Room
-migrations. The current stage adds reviewed CSV statement import. PDF import,
-optional local AI category suggestions, encrypted backup, and app lock remain
-separate later stages.
+migrations. Reviewed CSV statement import, offline local-AI category suggestions,
+and explicitly reviewed CSV category-name suggestions are implemented; phone
+verification and PR review are still pending. PDF import, encrypted backup, and
+app lock remain separate later stages.
 
 ## Privacy and data rules
 
@@ -63,10 +64,34 @@ Indian-grouped amounts and preserves UPI, IMPS, and NEFT narration text. Amounts
 remain integer paise and dates are displayed as `DD/MM/YYYY`.
 
 Every parsed row is shown for review. Possible duplicates are flagged, and rows
-can be excluded or removed before saving. The user chooses a category and must
-explicitly save the selected rows; no row is saved merely by opening a file.
-Invalid or ambiguous rows produce a row-number error instead of a guessed value.
-The Room schema is unchanged for this stage.
+can be edited, excluded, or removed before saving. Amount, Income/Expense, date,
+description, category (including **Unsure**), and inclusion are all reviewed in
+memory. The user chooses a real category and must explicitly save the selected
+rows; no row is saved merely by opening a file. Invalid or ambiguous rows produce
+a row-number error instead of a guessed value. Duplicate warnings are recalculated
+after edits without silently changing inclusion. The Room schema is unchanged.
+
+### Reviewed category names
+
+**Suggest category names** builds a separate draft from included, uncategorized
+rows. Deterministic keyword rules run first, followed by saved/review history and
+existing-category matching; only leftover rows use the local model. Defaults include
+`fuel` and `petrol` → **Fuel**, and `salary` → **Salary** only for credit/income rows.
+Existing equivalent categories are reused, and near-duplicates such as Bill/Bills
+are grouped or rejected for review rather than inserted twice. The exact old default
+rule text is upgraded once; custom edited rules are preserved.
+
+The review dialog shows each name's actual row count. You can tick, rename, merge,
+or remove names before anything is created. **Create names & match rows** is the
+only action that creates categories; it returns updated in-memory review assignments,
+while CSV transactions still require the separate explicit Save action. Unclear
+rows remain **Unsure**, and AI-origin row matches remain exactly **AI - check** until
+accepted or edited. Cancelling the draft or an inference request creates no categories
+and saves no rows. Suggestion messages count the actual selected rows covered,
+including categories chosen before the current run.
+
+The phone checklist is in
+[docs/category-name-suggestions-phone-tests.md](docs/category-name-suggestions-phone-tests.md).
 
 ### CSV phone test list (not yet run)
 
@@ -77,11 +102,66 @@ The Room schema is unchanged for this stage.
 5. Try an invalid row and confirm that no financial contents are logged.
 6. Install the CI-produced APK and repeat the import/review/save flow on a phone.
 
+## Local AI
+
+The bottom navigation is **Dashboard, Txns, Budgets, AI, CSV**. Category management
+is available from **Manage categories** on **Budgets**.
+
+The AI tab uses `dev.ffmpegkit-maintained:llama-android:0.1.1` for on-device GGUF
+inference. Its repository `LICENSE` is MIT (Jokobee, 2026), and its publishing
+configuration declares MIT; GitHub's API license metadata is `other`/`NOASSERTION`.
+The earlier rejected 0.5.3 candidate had conflicting Apache-2.0 publishing metadata
+and is not used. The pinned AAR submodule commit
+`2da668617612d2df773f966e3b0ee22dc2beef7b` contains both Qwen2 and Qwen3.5
+architecture implementations; CI also checks their markers in `libllama.so`.
+The pinned AAR and its merged app manifest are audited in CI.
+The audited merged permissions contain only the app-specific
+`DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`; there is no `INTERNET`, account,
+analytics, advertising, or network-state permission.
+
+Choose a GGUF with Android's document picker. The app takes persistable read
+access, revalidates a saved selection after process restart, and keeps the document
+at its original URI. The native bridge duplicates the already-open descriptor with
+`dup`/`fdopen` and calls the pinned `llama_model_load_from_file_ptr` loader; it does
+not reopen a model path or copy the model. The inference context is limited to 2048
+tokens. Diagnostic, raw-reply, and elapsed-time lines are not shown. Before loading,
+the app installs a no-op callback for llama.cpp/GGML logging and fails closed if that
+public hook is unavailable. The limit is 1 GiB.
+Load, Unload, Remove, and cooperative Cancel are available; cancellation cannot
+forcibly stop a native call in this wrapper. Missing, invalid, oversized, and
+cancelled selections are handled without disabling the rest of the app.
+
+The AI tab includes a display-only fake-transaction test with an existing-category
+or **Unsure** result. CSV **Suggest categories** uses saved and current-review choices
+plus deterministic keyword rules first, even without a loaded model; only unresolved
+rows need local AI. Matching ignores capitalization and treats conservative English
+singular/plural forms as equivalent in keywords, saved-narration comparisons, and
+ledger search. Unresolved or unusable AI outcomes remain explicit **Unsure** drafts
+for review rather than guessed categories. Each unresolved row is asked twice with
+reversed category order; disagreement or an unusable reply becomes **AI - check**.
+The model is told whether each transaction is Income (money in) or Expense (money
+out). Suggestions use existing categories, one draft assignment per included row,
+and strict response validation. A real AI category proposal requires one Accept tap
+or an explicit edit before saving, and is never learned as unconfirmed history.
+Users can override every draft; only the explicit Save button persists reviewed CSV
+rows. **Suggest category names** is a separate review flow for new/existing names;
+it does not bypass the existing-category AI protocol or its **AI - check** safeguards.
+Prompt and raw-reply text are never logged or displayed; transaction contents are
+never logged.
+
+The fake 20-narration rules report is in
+[docs/category-rules-report.md](docs/category-rules-report.md). It reports 16 rules
+resolutions and 4 rows needing AI in the rules-only run; it is not an AI accuracy
+benchmark. See [the phone test list](docs/local-ai-phone-tests.md). Phone tests have
+not yet been run, and this stage has not been merged.
+
 ## Stage status and verification
 
-CSV source and fake-data unit tests are present. CI runs the unit/Room tests,
+CSV source and fake-data unit tests are present, along with strict local-AI
+suggestion parser tests. CI runs unit/Room tests, the published-AAR privacy audit,
 debug and signed-release APK builds, merged-manifest privacy checks, and
-`apksigner` verification when the four signing secrets are configured. The
-latest CI result and downloadable APK artifact are tracked in PR #3. Phone tests
-have not yet been run; no phone-test result or merge is claimed. Later stages
-will have their own PRs, tests, APK reports, and phone-test lists.
+`apksigner` verification when the four signing secrets are configured. The latest
+result and downloadable APK artifact are on the local-AI pull request. The stage-4
+category-name checklist is separate and remains pending. Phone tests are pending;
+no phone-test result or merge is claimed. PDF import, encrypted backup, and app
+lock remain separate later stages.

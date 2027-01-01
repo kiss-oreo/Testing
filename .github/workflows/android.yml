@@ -26,16 +26,60 @@ jobs:
       - name: Set up Android SDK 35
         uses: android-actions/setup-android@v4.0.4
         with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Compile app and unit tests
+        run: |
+          set +e
+          ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --stacktrace > "$RUNNER_TEMP/compile.log" 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 scripts/gradle_test_diagnostics.py "$RUNNER_TEMP/compile.log"
+          fi
+          exit "$status"
+
       - name: Run unit and Room migration tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        run: |
+          set +e
+          ./gradlew testDebugUnitTest --stacktrace > "$RUNNER_TEMP/unit-tests.log" 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 scripts/gradle_test_diagnostics.py "$RUNNER_TEMP/unit-tests.log"
+          fi
+          exit "$status"
+
+      - name: Run Android lint (NewApi)
+        run: ./gradlew lintDebug --stacktrace
 
       - name: Build debug APK
         run: ./gradlew assembleDebug --stacktrace
+
+      - name: Verify native privacy shim packaging
+        run: |
+          apk=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$apk"
+          unzip -l "$apk" | grep 'libpaise_ledger_privacy.so'
+          unzip -l "$apk" | grep 'libpaise_ledger_model.so'
+
+      - name: Verify constrained category native bridge
+        run: |
+          apk=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
+          test -n "$apk"
+          python3 scripts/audit_category_native.py "$apk"
+
+      - name: Audit published local model AAR
+        run: |
+          aar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/dev.ffmpegkit-maintained/llama-android/0.1.1" -name 'llama-android-0.1.1.aar' -print -quit)
+          test -n "$aar"
+          merged=$(find app/build/intermediates -type f -path '*merged*AndroidManifest.xml' | grep '/processDebugManifest/' | head -n 1)
+          if [ -n "$merged" ]; then
+            python3 scripts/audit_local_model.py "$aar" "$merged"
+          else
+            python3 scripts/audit_local_model.py "$aar"
+          fi
 
       - name: Check merged manifest privacy
         run: python3 scripts/check_merged_manifest.py

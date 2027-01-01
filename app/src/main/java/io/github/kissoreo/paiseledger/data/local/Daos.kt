@@ -6,38 +6,54 @@ import androidx.room.Insert
 import androidx.room.Query
 import androidx.room.Update
 import androidx.room.Upsert
+import io.github.kissoreo.paiseledger.domain.TextMatcher
 import java.time.YearMonth
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 
 @Dao
-interface TransactionDao {
+abstract class TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY occurredOn DESC, id DESC")
-    fun observeAll(): Flow<List<TransactionEntity>>
+    abstract fun observeAll(): Flow<List<TransactionEntity>>
 
-    @Query(
-        """
-        SELECT t.* FROM transactions t
-        LEFT JOIN categories c ON c.id = t.categoryId
-        WHERE t.description LIKE :query OR t.note LIKE :query OR c.name LIKE :query
-        ORDER BY t.occurredOn DESC, t.id DESC
-        """
-    )
-    fun search(query: String): Flow<List<TransactionEntity>>
+    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE, id")
+    abstract fun observeCategoriesForSearch(): Flow<List<CategoryEntity>>
+
+    /**
+     * Keeps the DAO search API while using the same deterministic matcher as the UI.
+     * SQLite LIKE is deliberately not used because it is not plural-aware.
+     */
+    fun search(query: String): Flow<List<TransactionEntity>> = combine(
+        observeAll(),
+        observeCategoriesForSearch()
+    ) { transactions, categories ->
+        if (query.isBlank()) {
+            transactions
+        } else {
+            transactions.filter { transaction ->
+                val categoryName = categories.firstOrNull { it.id == transaction.categoryId }?.name
+                TextMatcher.matchesAny(
+                    listOf(transaction.description, transaction.note, categoryName),
+                    query
+                )
+            }
+        }
+    }
 
     @Query("SELECT * FROM transactions WHERE id = :id")
-    suspend fun findById(id: Long): TransactionEntity?
+    abstract suspend fun findById(id: Long): TransactionEntity?
 
     @Query("SELECT COUNT(*) FROM transactions WHERE categoryId = :categoryId")
-    suspend fun countForCategory(categoryId: Long): Int
+    abstract suspend fun countForCategory(categoryId: Long): Int
 
     @Insert
-    suspend fun insert(transaction: TransactionEntity): Long
+    abstract suspend fun insert(transaction: TransactionEntity): Long
 
     @Update
-    suspend fun update(transaction: TransactionEntity)
+    abstract suspend fun update(transaction: TransactionEntity)
 
     @Delete
-    suspend fun delete(transaction: TransactionEntity)
+    abstract suspend fun delete(transaction: TransactionEntity)
 }
 
 @Dao
@@ -47,6 +63,9 @@ interface CategoryDao {
 
     @Query("SELECT id FROM categories")
     suspend fun getAllIds(): List<Long>
+
+    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE, id")
+    suspend fun getAll(): List<CategoryEntity>
 
     @Insert
     suspend fun insert(category: CategoryEntity): Long
