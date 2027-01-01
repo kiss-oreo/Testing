@@ -748,11 +748,11 @@ object PdfStatementParser {
         val candidates = mutableListOf(chronological)
         val dateGroups = chronological.indexedGroups { it.occurredOn }
         dateGroups.forEach { range ->
-            if (range.size > 1) {
+            if (range.count() > 1) {
                 candidates += chronological.withRangeReversed(range)
             }
         }
-        if (dateGroups.size > 1 && dateGroups.any { it.size > 1 }) {
+        if (dateGroups.size > 1 && dateGroups.any { it.count() > 1 }) {
             candidates += chronological.withAllDateGroupsReversed(dateGroups)
         }
         val distinctCandidates = candidates.distinct()

@@ -33,8 +33,7 @@ object CsvDuplicates {
         val seenUtrs = mutableSetOf<String>()
         return rows.map { row ->
             if (row.unreadable) {
-                row.copy(duplicate = false, included = false)
-                return@map
+                return@map row.copy(duplicate = false, included = false)
             }
             val rowKey = key(row.transaction)
             val rowUtr = row.reference?.let(::normalizeUtr)

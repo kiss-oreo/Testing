@@ -2,10 +2,10 @@
 
 A fresh, offline-first Android personal-finance app. The ledger contains INR/paise
 money handling, categories, monthly budgets, dashboard, and non-destructive Room
-migrations. Reviewed CSV statement import, offline local-AI category suggestions,
-and explicitly reviewed CSV category-name suggestions are implemented; phone
-verification and PR review are still pending. PDF import, encrypted backup, and
-app lock remain separate later stages.
+migrations. Reviewed CSV and positioned-text PDF statement import, offline
+local-AI category suggestions, and explicitly reviewed category-name suggestions
+are implemented; phone verification and PR review are still pending. Encrypted
+backup and app lock remain separate later stages.
 
 ## Privacy and data rules
 
@@ -55,9 +55,9 @@ Do not paste a private key or password into chat.
    alongside the debug APK. Keep this same keystore and secrets for every
    later stage so updates can replace earlier installs.
 
-## CSV import
+## Statement import
 
-Open **CSV** in the app and choose a bank CSV through Android's file picker.
+Open **Import** in the app and choose a bank CSV or PDF through Android's file picker.
 The parser supports common Indian bank layouts with date, description/narration,
 amount, separate debit/credit columns, and Dr/Cr markers. It handles quoted
 Indian-grouped amounts and preserves UPI, IMPS, and NEFT narration text. Amounts
@@ -102,9 +102,32 @@ The phone checklist is in
 5. Try an invalid row and confirm that no financial contents are logged.
 6. Install the CI-produced APK and repeat the import/review/save flow on a phone.
 
+### PDF import (Canara, Axis, PhonePe)
+
+PDF import is offline and INR-only. It uses PDFBox positioned glyphs and the app's
+own line/column parser; it does not send statement text to a network service or to
+AI. Canara supports multiline particulars and `Chq:` rows, Axis supports debit and
+credit columns, and PhonePe supports month-name dates, names, DEBIT/CREDIT, ₹
+amounts, Transaction ID, and UTR. Multiple pages, Indian comma grouping, opening
+balance rows, negative balances, and unreadable rows are handled explicitly.
+Running-balance mismatches and possible duplicate UTRs are review warnings, not
+automatic deletions. Google Pay is not enabled yet; its row layout is still needed.
+
+The optional PDF password is used only for the current load. PDF bytes and the
+password are not written to preferences, Room, logs, or the review model, and
+PDFBox uses main-memory-only loading. Unreadable rows appear in the existing
+review list as excluded rows and require a validated edit before inclusion. AI
+never receives PDF dates or amounts. Opening, reviewing, or cancelling an import
+saves nothing; the existing category, **Unsure**, **AI - check**, duplicate, and
+explicit Save safeguards apply to PDF rows too.
+
+The fake-data phone checklist is in
+[docs/pdf-import-phone-tests.md](docs/pdf-import-phone-tests.md). It has not been
+run yet. The unit fixtures use invented names and references only.
+
 ## Local AI
 
-The bottom navigation is **Dashboard, Txns, Budgets, AI, CSV**. Category management
+The bottom navigation is **Dashboard, Txns, Budgets, AI, Import**. Category management
 is available from **Manage categories** on **Budgets**.
 
 The AI tab uses `dev.ffmpegkit-maintained:llama-android:0.1.1` for on-device GGUF
@@ -143,8 +166,8 @@ The model is told whether each transaction is Income (money in) or Expense (mone
 out). Suggestions use existing categories, one draft assignment per included row,
 and strict response validation. A real AI category proposal requires one Accept tap
 or an explicit edit before saving, and is never learned as unconfirmed history.
-Users can override every draft; only the explicit Save button persists reviewed CSV
-rows. **Suggest category names** is a separate review flow for new/existing names;
+Users can override every draft; only the explicit Save button persists reviewed
+statement rows. **Suggest category names** is a separate review flow for new/existing names;
 it does not bypass the existing-category AI protocol or its **AI - check** safeguards.
 Prompt and raw-reply text are never logged or displayed; transaction contents are
 never logged.
@@ -157,11 +180,11 @@ not yet been run, and this stage has not been merged.
 
 ## Stage status and verification
 
-CSV source and fake-data unit tests are present, along with strict local-AI
-suggestion parser tests. CI runs unit/Room tests, the published-AAR privacy audit,
-debug and signed-release APK builds, merged-manifest privacy checks, and
-`apksigner` verification when the four signing secrets are configured. The latest
-result and downloadable APK artifact are on the local-AI pull request. The stage-4
-category-name checklist is separate and remains pending. Phone tests are pending;
-no phone-test result or merge is claimed. PDF import, encrypted backup, and app
-lock remain separate later stages.
+CSV and PDF source plus fake-data unit tests are present, along with strict
+local-AI suggestion parser tests. CI runs unit/Room tests, the published-AAR
+privacy audit, debug and signed-release APK builds, merged-manifest privacy
+checks, and `apksigner` verification when the four signing secrets are configured.
+The latest result and downloadable APK artifact are on this branch's pull request.
+The stage-4 category-name checklist and the PDF phone checklist remain separate
+and pending. Phone tests are pending; no phone-test result or merge is claimed.
+Encrypted backup and app lock remain separate later stages.
