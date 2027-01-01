@@ -108,6 +108,41 @@ class PdfStatementLayoutRegressionTest {
     }
 
     @Test
+    fun `axis UPI row keeps payee and remark but not references or timestamp`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    axisHeader(),
+                    row(
+                        40f,
+                        cell("16-01-2026", 20f),
+                        cell("12345", 90f),
+                        cell("UPI/123456789012/Fake Payee/restaurant/2026-01-16 10:19:00", 160f),
+                        cell("10.00", 380f),
+                        cell("10.00", 480f)
+                    ),
+                    row(55f, cell("Transaction ID: T000123", 160f)),
+                    row(70f, cell("UTR: FAKE-UTR-123456", 160f))
+                )
+            ),
+            PdfBank.AXIS
+        )
+
+        val transaction = result.transactions.single()
+        assertEquals(0, result.unreadableRows.size)
+        assertTrue(transaction.description.contains("Fake Payee"))
+        assertTrue(transaction.description.contains("restaurant"))
+        assertFalse(transaction.description.contains("123456789012"))
+        assertFalse(transaction.description.contains("2026-01-16"))
+        assertFalse(transaction.description.contains("10:19:00"))
+        assertFalse(transaction.description.contains("T000123"))
+        assertFalse(transaction.description.contains("FAKE-UTR-123456"))
+        assertEquals("T000123", transaction.transactionId)
+        assertEquals("FAKE-UTR-123456", transaction.utr)
+    }
+
+    @Test
     fun `axis reads all 162 multiline rows with merged numeric cells`() {
         val rows = mutableListOf(
             axisHeader(),
