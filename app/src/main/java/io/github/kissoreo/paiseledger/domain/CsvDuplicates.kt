@@ -12,11 +12,6 @@ object CsvDuplicates {
         val description: String
     )
 
-    private val utrPattern = Regex(
-        """\bUTR(?:\s+(?:NO|NUMBER|REF|REFERENCE))?\s*[:#-]?\s*([A-Z0-9][A-Z0-9-]{5,})""",
-        RegexOption.IGNORE_CASE
-    )
-
     /**
      * Marks exact/near duplicate rows and repeated UTRs. Unreadable rows stay
      * excluded and never contribute a key or reference to AI/history/saving.
@@ -62,15 +57,12 @@ object CsvDuplicates {
     }
 
     /** Normalizes references for comparisons with saved PDF import notes. */
-    fun normalizeUtr(value: String): String? {
-        val normalized = value.trim().uppercase(Locale.ROOT).replace(Regex("\\s+"), "")
-        return normalized.takeIf { it.length >= 6 && it.all { char -> char.isLetterOrDigit() || char == '-' } }
-    }
+    fun normalizeUtr(value: String): String? = StatementReferenceRules.normalizeUtr(value)
 
-    fun extractUtr(text: String): String? {
-        val match = utrPattern.find(text) ?: return null
-        return normalizeUtr(match.groupValues[1])
-    }
+    fun extractUtr(text: String): String? = StatementReferenceRules.extractUtr(text)
+
+    fun extractTransactionId(text: String): String? =
+        StatementReferenceRules.extractTransactionId(text)
 
     private fun key(transaction: CsvTransaction): Key = Key(
         occurredOn = transaction.occurredOn,

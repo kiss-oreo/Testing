@@ -75,6 +75,8 @@ fun CsvImportScreen(
     onCategorySelected: (Int, Long?) -> Unit,
     onAcceptAi: (Int) -> Unit,
     onApplyCategoryToSelected: (Long) -> Unit,
+    onApplyCategoryToSameShop: () -> Unit,
+    onCancelSameShopCategory: () -> Unit,
     onAddCategory: (String) -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit
@@ -84,6 +86,7 @@ fun CsvImportScreen(
     var newCategoryError by remember { mutableStateOf<String?>(null) }
     var editingRow by remember { mutableStateOf<CsvReviewRow?>(null) }
     val includedCount = state.rows.count { it.included }
+    val unreadableCount = state.rows.count { it.unreadable }
     val missingCategoryRows = CsvCategoryRules.missingCategoryRows(state.rows)
     val aiConfirmationRows = CsvCategoryRules.aiConfirmationRows(state.rows)
     val invalidRows = CsvReviewRules.invalidRows(state.rows)
@@ -165,7 +168,9 @@ fun CsvImportScreen(
         if (state.rows.isNotEmpty()) {
             item {
                 Text(
-                    "Review ${state.rows.size} rows; $includedCount selected",
+                    "Rows found: ${state.rowsFound ?: state.rows.size} • " +
+                        "Unreadable: ${state.rowsUnreadable ?: unreadableCount}\n" +
+                        "Review ${state.rows.size} rows; $includedCount selected",
                     style = MaterialTheme.typography.titleMedium
                 )
             }
@@ -341,6 +346,32 @@ fun CsvImportScreen(
                 Text("Indian rupees only. Import text such as UPI, IMPS and NEFT stays in the narration.")
             }
         }
+    }
+
+    state.sameShopCategoryDraft?.let { draft ->
+        val categoryName = categories.firstOrNull { it.id == draft.categoryId }?.name
+            ?: "the chosen category"
+        AlertDialog(
+            onDismissRequest = onCancelSameShopCategory,
+            title = { Text("Apply to the same shop?") },
+            text = {
+                Text(
+                    "Apply $categoryName to ${draft.rowNumbers.size} other row(s) named " +
+                        "${draft.shopName}? Transaction IDs and UTRs are ignored. " +
+                        "Excluded and unreadable rows will not change."
+                )
+            },
+            confirmButton = {
+                Button(onClick = onApplyCategoryToSameShop) {
+                    Text("Apply to same shop")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelSameShopCategory) {
+                    Text("Keep only this row")
+                }
+            }
+        )
     }
 
     val activeEditingRow = editingRow?.let { draft ->
@@ -640,6 +671,13 @@ private fun CsvReviewCard(
                 Text("Possible duplicate", color = MaterialTheme.colorScheme.error)
             }
             Text(row.transaction.description, style = MaterialTheme.typography.titleMedium)
+            val references = listOfNotNull(
+                row.transactionId?.let { "Transaction ID: $it" },
+                row.reference?.let { "UTR: $it" }
+            ).joinToString(" • ")
+            if (references.isNotEmpty()) {
+                Text(references, style = MaterialTheme.typography.bodySmall)
+            }
             if (row.unreadable) {
                 Text(
                     "Unreadable row: edit the extracted fields before including it.",

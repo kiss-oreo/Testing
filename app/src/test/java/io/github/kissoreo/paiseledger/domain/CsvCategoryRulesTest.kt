@@ -2,6 +2,8 @@ package io.github.kissoreo.paiseledger.domain
 
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CsvCategoryRulesTest {
@@ -63,5 +65,48 @@ class CsvCategoryRulesTest {
         val rows = CsvCategoryRules.assign(listOf(row(2, 5L)), 2, null)
 
         assertEquals(listOf(2), CsvCategoryRules.missingCategoryRows(rows))
+    }
+
+    private fun shopRow(
+        rowNumber: Int,
+        description: String,
+        included: Boolean = true
+    ) = row(rowNumber, null, included).copy(
+        transaction = row(rowNumber, null).transaction.copy(description = description)
+    )
+
+    @Test
+    fun `same shop offer ignores reference IDs and applies only after confirmation`() {
+        val rows = listOf(
+            shopRow(2, "Paid to Fake Shop | Transaction ID: T000123"),
+            shopRow(3, "Paid to Fake Shop | Transaction ID. T000456"),
+            shopRow(4, "Paid to Other Shop | Transaction ID: T000789"),
+            shopRow(5, "Paid to Fake Shop | Transaction ID: T000111", included = false)
+        )
+        val assigned = CsvCategoryRules.assign(rows, 2, 5L)
+
+        val offer = CsvCategoryRules.sameShopCategoryOffer(assigned, 2, 5L)
+
+        assertEquals(listOf(3), offer?.rowNumbers)
+        assertEquals("Fake Shop", offer?.shopName)
+        val applied = CsvCategoryRules.applyToSameShop(assigned, requireNotNull(offer))
+        assertEquals(listOf(5L, 5L, null, null), applied.map { it.categoryId })
+        assertTrue(applied[3].categoryId == null)
+    }
+
+    @Test
+    fun `same shop offer is absent for unrelated or unreadable rows`() {
+        val unrelated = listOf(
+            shopRow(2, "Paid to Fake Shop"),
+            shopRow(3, "Paid to Other Shop")
+        )
+        assertNull(CsvCategoryRules.sameShopCategoryOffer(unrelated, 2, 5L))
+
+        val unreadable = shopRow(3, "Paid to Fake Shop").copy(
+            unreadable = true,
+            included = false
+        )
+        val rows = listOf(shopRow(2, "Paid to Fake Shop"), unreadable)
+        assertNull(CsvCategoryRules.sameShopCategoryOffer(rows, 2, 5L))
     }
 }

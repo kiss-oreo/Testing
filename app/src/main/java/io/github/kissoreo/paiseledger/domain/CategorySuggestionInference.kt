@@ -81,7 +81,13 @@ class CategorySuggestionInference(
                 currentCoroutineContext().ensureActive()
                 val second = requestCategory(row, reversedCategories, reversedGrammar)
                 currentCoroutineContext().ensureActive()
-                val (suggestion, failed) = reconcile(row, first, second)
+                val (suggestion, failed) = reconcile(
+                    row,
+                    first,
+                    second,
+                    categories,
+                    keywordRules
+                )
                 suggestions += suggestion
                 if (failed) failedRows += row.rowNumber
             }
@@ -118,7 +124,9 @@ class CategorySuggestionInference(
     private fun reconcile(
         row: CsvReviewRow,
         first: AiResponse,
-        second: AiResponse
+        second: AiResponse,
+        categories: List<CategoryChoice>,
+        keywordRules: List<KeywordCategoryRule>
     ): Pair<CategorySuggestion, Boolean> {
         if (!first.isValid || !second.isValid || first.suggestion == null || second.suggestion == null) {
             return aiUnsure(row) to true
@@ -130,11 +138,38 @@ class CategorySuggestionInference(
             return aiUnsure(row) to false
         }
         if (firstSuggestion.categoryId == secondSuggestion.categoryId) {
+            // Two copies of a fallback answer are not independent evidence. For an
+            // explicit shop payment, require narration or an applicable user rule
+            // to support the proposed category before making even a draft proposal.
+            if (AmbiguousNarrationRules.isShopPayment(row.transaction.description) &&
+                !hasClearSupport(row, firstSuggestion, categories, keywordRules)
+            ) {
+                return aiUnsure(row) to false
+            }
             // Agreement is still only an AI proposal, not a confirmed category.
             return firstSuggestion to false
         }
         // Different categories after changing order indicate bias or ambiguity.
         return aiUnsure(row) to false
+    }
+
+    private fun hasClearSupport(
+        row: CsvReviewRow,
+        suggestion: CategorySuggestion,
+        categories: List<CategoryChoice>,
+        keywordRules: List<KeywordCategoryRule>
+    ): Boolean {
+        val categoryId = suggestion.categoryId ?: return false
+        val category = categories.firstOrNull { it.id == categoryId } ?: return false
+        val narration = StatementReferenceRules.removeReferences(row.transaction.description)
+        if (TextMatcher.containsWords(narration, category.name)) return true
+        return keywordRules.any { rule ->
+            (rule.requiredKind == null || rule.requiredKind == row.transaction.kind) &&
+                TextMatcher.sameWords(rule.categoryName, category.name) &&
+                rule.keywords.any { keyword ->
+                    TextMatcher.containsWords(narration, keyword)
+                }
+        }
     }
 
     private fun aiUnsure(row: CsvReviewRow) = CategorySuggestion(

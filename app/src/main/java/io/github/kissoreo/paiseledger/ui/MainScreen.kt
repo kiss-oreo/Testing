@@ -207,6 +207,8 @@ fun MainScreen(
                     onCategorySelected = viewModel::setCsvRowCategory,
                     onAcceptAi = viewModel::acceptCsvAiSuggestion,
                     onApplyCategoryToSelected = viewModel::applyCsvCategoryToSelected,
+                    onApplyCategoryToSameShop = viewModel::applyCsvCategoryToSameShop,
+                    onCancelSameShopCategory = viewModel::cancelCsvSameShopCategory,
                     onAddCategory = viewModel::addCategoryFromImport,
                     onSave = viewModel::saveCsvImport,
                     onClear = viewModel::clearCsvImport

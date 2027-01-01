@@ -21,6 +21,9 @@ object AmbiguousNarrationRules {
     fun isUpi(description: String): Boolean =
         tokens(description).any { TextMatcher.tokensEquivalent(it, "upi") }
 
+    fun isShopPayment(description: String): Boolean =
+        StatementReferenceRules.isShopPayment(description)
+
     fun isAmbiguous(description: String): Boolean = isUpi(description) || isRefund(description)
 
     private fun tokens(description: String): List<String> = description

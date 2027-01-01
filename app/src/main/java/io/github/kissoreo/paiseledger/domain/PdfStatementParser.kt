@@ -23,7 +23,8 @@ data class PdfImportTransaction(
     val utr: String? = null,
     val page: Int? = null,
     val warning: String? = null,
-    val order: Int = 0
+    val order: Int = 0,
+    val transactionId: String? = null
 )
 
 data class PdfUnreadableRow(
@@ -44,6 +45,13 @@ data class PdfStatementResult(
     val balanceWarnings: List<String> = emptyList(),
     val duplicateWarnings: List<String> = emptyList()
 ) {
+    /** Every candidate transaction row is either readable or explicitly unreadable. */
+    val rowsFound: Int
+        get() = transactions.size + unreadableRows.size
+
+    val rowsUnreadable: Int
+        get() = unreadableRows.size
+
     /** Builds review-only rows. Parsing never writes to the database. */
     fun reviewRows(): List<CsvReviewRow> {
         val entries = transactions.map { transaction ->
@@ -59,6 +67,7 @@ data class PdfStatementResult(
                 ),
                 warning = transaction.warning,
                 reference = transaction.utr,
+                transactionId = transaction.transactionId,
                 sourceNote = "Imported from ${bank.displayName} PDF"
             )
             transaction.order to row
@@ -70,7 +79,8 @@ data class PdfStatementResult(
                 dateText = unreadable.dateText,
                 kind = unreadable.kind,
                 warning = unreadable.reason,
-                reference = CsvDuplicates.extractUtr(unreadable.rawText),
+                reference = StatementReferenceRules.extractUtr(unreadable.rawText),
+                transactionId = StatementReferenceRules.extractTransactionId(unreadable.rawText),
                 sourceNote = "Imported from ${bank.displayName} PDF"
             )
             unreadable.order to row
@@ -114,6 +124,11 @@ object PdfStatementParser {
             canara -> PdfBank.CANARA
             else -> null
         }
+    }
+
+    private fun isOpeningBalanceDescription(description: String): Boolean {
+        val trimmed = description.trim()
+        return openingBalance.find(trimmed)?.range?.first == 0
     }
 
     fun parse(document: PdfTextDocument, bank: PdfBank? = null): PdfStatementResult {
@@ -211,7 +226,9 @@ object PdfStatementParser {
 
             if (datePrefix != null) {
                 finishPending()
-                val skip = openingBalance.containsMatchIn(info.rawText)
+                val skip = isOpeningBalanceDescription(
+                    info.descriptionParts.joinToString(" ")
+                )
                 pending = PendingTableRow(
                     bank = bank,
                     date = info.date,
@@ -226,7 +243,20 @@ object PdfStatementParser {
                 return@forEach
             }
 
-            if (activeLayout == null && pending == null) return@forEach
+            if (activeLayout == null && pending == null) {
+                // Do not silently discard an undated row before a repeated header.
+                // Account headings with digits alone are metadata, not transactions.
+                val hasRowContent = info.amounts.isNotEmpty() ||
+                    info.descriptionParts.any { part ->
+                        val value = part.lowercase(Locale.ROOT)
+                        value.contains("chq") || value.contains("utr") ||
+                            value.contains("debit") || value.contains("credit")
+                    }
+                if (hasRowContent) {
+                    unreadable += unreadableTableLine(info, line.page, order++, bank)
+                }
+                return@forEach
+            }
 
             val current = pending
             if (current != null) {
@@ -311,8 +341,11 @@ object PdfStatementParser {
     }
 
     private fun tableDatePrefix(line: PdfTextLine): Pair<LocalDate?, String>? {
-        val first = line.cells.minByOrNull { it.x } ?: return null
-        val match = tableDatePrefix.find(first.text.trim()) ?: return null
+        val match = line.cells.asSequence()
+            .sortedBy { it.x }
+            .map { it.text.trim() }
+            .mapNotNull { tableDatePrefix.find(it) }
+            .firstOrNull() ?: return null
         // Keep date-like malformed rows as pending unreadable rows instead of
         // treating them as continuations of the preceding transaction.
         val date = PdfMoneyParser.parseDate(match.groupValues[1])
@@ -325,10 +358,17 @@ object PdfStatementParser {
         bank: PdfBank
     ): TableLineInfo {
         val cells = line.cells.sortedBy { it.x }
-        val dateMatch = cells.firstOrNull()?.let { tableDatePrefix.find(it.text.trim()) }
+        val foundDateCellIndex = cells.indexOfFirst {
+            tableDatePrefix.find(it.text.trim()) != null
+        }
+        val dateMatch = if (foundDateCellIndex >= 0) {
+            tableDatePrefix.find(cells[foundDateCellIndex].text.trim())
+        } else {
+            null
+        }
         val date = dateMatch?.let { PdfMoneyParser.parseDate(it.groupValues[1]) }
         val dateText = dateMatch?.groupValues?.get(1).orEmpty()
-        val dateCellIndex = if (dateMatch != null) 0 else null
+        val dateCellIndex = if (dateMatch != null) foundDateCellIndex else null
         val amountColumns = when (bank) {
             PdfBank.CANARA -> listOf(TableColumn.DEPOSIT, TableColumn.WITHDRAWAL, TableColumn.BALANCE)
             PdfBank.AXIS -> listOf(TableColumn.DEBIT, TableColumn.CREDIT, TableColumn.BALANCE)
@@ -347,6 +387,8 @@ object PdfStatementParser {
         val descriptionParts = mutableListOf<String>()
         cells.forEachIndexed { index, cell ->
             if (index in candidateIndexes) return@forEachIndexed
+            // A leading logo/account label is metadata, not particulars.
+            if (dateMatch != null && index < foundDateCellIndex) return@forEachIndexed
             val trimmedCell = cell.text.trim()
             val text = if (index == dateCellIndex && dateMatch != null) {
                 trimmedCell.substring(dateMatch.range.last + 1).trim()
@@ -428,7 +470,10 @@ object PdfStatementParser {
 
     private fun finishTableRow(pending: PendingTableRow): TableOutcome {
         val raw = pending.rawParts.joinToString(" | ")
-        val description = pending.descriptionParts.joinToString(" ").trim()
+        val rawDescription = pending.descriptionParts.joinToString(" ").trim()
+        val description = StatementReferenceRules.removeReferences(rawDescription)
+        val transactionId = StatementReferenceRules.extractTransactionId(rawDescription)
+        val utr = StatementReferenceRules.extractUtr(rawDescription)
         val amounts = pending.amounts
         val directional = amounts.filter { candidate ->
             candidate.column == TableColumn.DEPOSIT || candidate.column == TableColumn.WITHDRAWAL ||
@@ -481,7 +526,8 @@ object PdfStatementParser {
                 amountPaise = amount.paise,
                 kind = expectedKind!!,
                 balancePaise = balance,
-                utr = CsvDuplicates.extractUtr(description),
+                utr = utr,
+                transactionId = transactionId,
                 page = pending.page,
                 warning = warning,
                 order = pending.order
@@ -537,10 +583,15 @@ object PdfStatementParser {
 
         fun consume(line: PdfTextLine) {
             if (isPageFooter(line)) return
-            val first = line.cells.minByOrNull { it.x }
-            val match = first?.let { phoneDatePrefix.find(it.text.trim()) }
+            // Positioned statements can put a logo or other cell before the date.
+            // Inspect every cell, but keep the date prefix anchored to that cell.
+            val match = line.cells.asSequence()
+                .map { it.text.trim() }
+                .mapNotNull { phoneDatePrefix.find(it) }
+                .firstOrNull()
             if (match != null) {
                 finishCurrent()
+                finishOrphan()
                 val date = PdfMoneyParser.parseDate(match.groupValues[1])
                 current = PhonePeBlock(
                     date = date,
@@ -573,23 +624,29 @@ object PdfStatementParser {
 
         fun finish() {
             finishCurrent()
-            orphan?.let { block ->
-                unreadable += PdfUnreadableRow(
-                    source = PdfBank.PHONEPE,
-                    page = block.page,
-                    rawText = block.rawParts.joinToString(" | "),
-                    reason = "A PhonePe transaction row has no readable date.",
-                    order = block.order
-                )
-                orphan = null
-            }
+            finishOrphan()
+        }
+
+        private fun finishOrphan() {
+            val block = orphan ?: return
+            orphan = null
+            unreadable += PdfUnreadableRow(
+                source = PdfBank.PHONEPE,
+                page = block.page,
+                rawText = block.rawParts.joinToString(" | "),
+                reason = "A PhonePe transaction row has no readable date.",
+                order = block.order
+            )
         }
 
         private fun finishCurrent() {
             val block = current ?: return
             current = null
             val raw = block.rawParts.joinToString("\n")
-            if (openingBalance.containsMatchIn(raw)) return
+            val hasTransactionName = Regex(
+                """(?i)\b(?:Paid\s+to|Received\s+from)\b"""
+            ).containsMatchIn(raw)
+            if (openingBalance.containsMatchIn(raw) && !hasTransactionName) return
             val outcome = parsePhonePeBlock(block, raw)
             outcome.transaction?.let(transactions::add)
             outcome.unreadable?.let(unreadable::add)
@@ -611,8 +668,8 @@ object PdfStatementParser {
             if (it.groupValues[1].equals("debit", true)) TransactionKind.EXPENSE else TransactionKind.INCOME
         }.toList().distinct()
         val amountMatches = phoneAmountPattern.findAll(raw).map { it.value }.toList()
-        val transactionId = transactionIdPattern.find(raw)?.groupValues?.get(1)
-        val utr = CsvDuplicates.extractUtr(raw)
+        val transactionId = StatementReferenceRules.extractTransactionId(raw)
+        val utr = StatementReferenceRules.extractUtr(raw)
         val name = nameMatches.singleOrNull()?.let { match ->
             extractPhonePeName(raw, match)
         }?.trim()
@@ -642,12 +699,10 @@ object PdfStatementParser {
         val amountPaise = PdfMoneyParser.parseInrPaise(amountMatches.single())!!
         val kind = directions.single()
         val prefix = if (paidMatches.isNotEmpty()) "Paid to" else "Received from"
-        val description = buildString {
-            append(prefix).append(' ').append(name)
-            transactionId?.let { append(" | Transaction ID: ").append(it) }
-        }
-        val missingReference = if (transactionId == null || utr == null) {
-            "Transaction ID or UTR is missing; review manually."
+        // References are metadata, never merchant narration or AI evidence.
+        val description = "$prefix $name"
+        val missingReference = if (transactionId == null && utr == null) {
+            "Transaction ID and UTR are both missing; review manually."
         } else {
             null
         }
@@ -659,6 +714,7 @@ object PdfStatementParser {
                 amountPaise = amountPaise,
                 kind = kind,
                 utr = utr,
+                transactionId = transactionId,
                 page = block.page,
                 warning = missingReference,
                 order = block.order
@@ -669,10 +725,6 @@ object PdfStatementParser {
     private val phoneAmountPattern = Regex(
         """(?i)(?:₹|\bRs\.?\s*)\s*\(?\s*-?\s*[\d,]+(?:\.\d{1,2})?\s*\)?"""
     )
-    private val transactionIdPattern = Regex(
-        """(?i)\bTransaction\s+ID[ \t]*[:#-]?[ \t]*([A-Z0-9][A-Z0-9-]{2,})"""
-    )
-
     private fun extractPhonePeName(raw: String, match: MatchResult): String? {
         val after = raw.substring(match.range.last + 1)
         // The first nonblank line is either the name or metadata. Never skip

@@ -156,11 +156,130 @@ class PdfStatementParserTest {
         )
         assertFalse(aiPrompt.contains("Jan 16, 2026"))
         assertFalse(aiPrompt.contains("1,23,456.78"))
+        assertFalse(aiPrompt.contains("FAKE-TXN-123"))
+        assertFalse(aiPrompt.contains("FAKE-UTR-123456"))
         assertEquals(1, result.duplicateWarnings.size)
         val rows = result.reviewRows()
         assertTrue(rows[0].duplicate == false)
         assertTrue(rows[1].duplicate)
         assertFalse(rows[1].included)
+    }
+
+    @Test
+    fun `phonepe reference punctuation and positioned dates stay out of descriptions`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    row(
+                        20f,
+                        "PhonePe" to 0f,
+                        "Jan 16, 2026" to 100f,
+                        "Paid to Fake Shop" to 240f
+                    ),
+                    row(35f, "DEBIT ₹10.00" to 120f),
+                    row(50f, "Transaction ID. T000123" to 120f),
+                    row(65f, "UTR FAKE-UTR-123456" to 120f)
+                ),
+                page(
+                    2,
+                    row(20f, "Feb 02, 2026" to 20f, "Received from Fake Sender" to 120f),
+                    row(35f, "CREDIT ₹20.00" to 120f),
+                    row(50f, "Transaction ID T000456" to 120f),
+                    row(65f, "UTR. FAKE-UTR-654321" to 120f)
+                )
+            ),
+            PdfBank.PHONEPE
+        )
+
+        assertEquals(2, result.transactions.size)
+        assertEquals(2, result.rowsFound)
+        assertEquals(0, result.rowsUnreadable)
+        assertEquals("Paid to Fake Shop", result.transactions[0].description)
+        assertEquals("Received from Fake Sender", result.transactions[1].description)
+        assertEquals("T000123", result.transactions[0].transactionId)
+        assertEquals("T000456", result.transactions[1].transactionId)
+        assertEquals("FAKE-UTR-123456", result.transactions[0].utr)
+        assertEquals("FAKE-UTR-654321", result.transactions[1].utr)
+        assertTrue(result.transactions.all { it.warning == null })
+        assertTrue(result.transactions.all { !it.description.contains("Transaction ID") })
+        assertTrue(result.transactions.all { !it.description.contains("UTR") })
+        val reviewRows = result.reviewRows()
+        assertEquals("T000123", reviewRows[0].transactionId)
+        assertEquals("FAKE-UTR-123456", reviewRows[0].reference)
+        assertEquals("T000456", reviewRows[1].transactionId)
+        assertEquals("FAKE-UTR-654321", reviewRows[1].reference)
+    }
+
+    @Test
+    fun `phonepe warns only when both references are missing`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    row(20f, "Jan 16, 2026" to 20f, "Paid to Fake One" to 120f),
+                    row(35f, "DEBIT ₹1.00" to 120f),
+                    row(50f, "Transaction ID: T000001" to 120f)
+                ),
+                page(
+                    2,
+                    row(20f, "Jan 17, 2026" to 20f, "Paid to Fake Two" to 120f),
+                    row(35f, "DEBIT ₹2.00" to 120f),
+                    row(50f, "UTR: FAKE-UTR-200001" to 120f)
+                ),
+                page(
+                    3,
+                    row(20f, "Jan 18, 2026" to 20f, "Paid to Fake Three" to 120f),
+                    row(35f, "DEBIT ₹3.00" to 120f)
+                )
+            ),
+            PdfBank.PHONEPE
+        )
+
+        assertEquals(3, result.transactions.size)
+        assertNull(result.transactions[0].warning)
+        assertNull(result.transactions[1].warning)
+        assertTrue(result.transactions[2].warning.orEmpty().contains("both missing"))
+        assertEquals("T000001", result.transactions[0].transactionId)
+        assertEquals("FAKE-UTR-200001", result.transactions[1].utr)
+        assertTrue(result.transactions.all { !it.description.contains("T00000") })
+    }
+
+    @Test
+    fun `phonepe accounts for readable and unreadable rows on every page`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    row(20f, "Jan 16, 2026" to 20f, "Paid to Fake Good One" to 120f),
+                    row(35f, "DEBIT ₹10.00" to 120f),
+                    row(50f, "Transaction ID: T000101" to 120f),
+                    row(65f, "UTR: FAKE-UTR-100001" to 120f),
+                    row(80f, "Jan 17, 2026" to 20f, "Paid to Fake Broken One" to 120f),
+                    row(95f, "DEBIT" to 120f),
+                    row(110f, "Transaction ID: T000102" to 120f)
+                ),
+                page(
+                    2,
+                    row(20f, "Jan 18, 2026" to 20f, "Received from Fake Good Two" to 120f),
+                    row(35f, "CREDIT ₹20.00" to 120f),
+                    row(50f, "Transaction ID: T000201" to 120f),
+                    row(65f, "UTR: FAKE-UTR-200001" to 120f),
+                    row(80f, "Jan 19, 2026" to 20f, "Received from Fake Broken Two" to 120f),
+                    row(95f, "CREDIT" to 120f),
+                    row(110f, "UTR: FAKE-UTR-200002" to 120f)
+                )
+            ),
+            PdfBank.PHONEPE
+        )
+
+        assertEquals(2, result.transactions.size)
+        assertEquals(2, result.unreadableRows.size)
+        assertEquals(4, result.rowsFound)
+        assertEquals(2, result.rowsUnreadable)
+        assertEquals(listOf(1, 2), result.unreadableRows.map { it.page })
+        assertEquals(4, result.reviewRows().size)
+        assertEquals(2, result.reviewRows().count { it.unreadable })
     }
 
     @Test

@@ -41,10 +41,12 @@ data class CsvReviewRow(
      */
     val unreadable: Boolean = false,
     val warning: String? = null,
+    /** UTR/reference used by duplicate detection; transactionId is kept separately. */
     val reference: String? = null,
     val sourceNote: String? = null,
     val reviewAmountText: String? = null,
-    val reviewDateText: String? = null
+    val reviewDateText: String? = null,
+    val transactionId: String? = null
 ) {
     init {
         require(categoryId == null || aiProposal == null) {
@@ -78,7 +80,8 @@ data class CsvReviewRow(
             kind: TransactionKind = TransactionKind.EXPENSE,
             warning: String? = null,
             reference: String? = null,
-            sourceNote: String? = null
+            sourceNote: String? = null,
+            transactionId: String? = null
         ): CsvReviewRow {
             val safeDescription = description.trim().ifEmpty { "Unreadable statement row" }
             return CsvReviewRow(
@@ -95,11 +98,28 @@ data class CsvReviewRow(
                 unreadable = true,
                 warning = warning,
                 reference = reference,
+                transactionId = transactionId,
                 sourceNote = sourceNote,
                 reviewAmountText = amountText,
                 reviewDateText = dateText
             )
         }
+    }
+}
+
+/** A confirmation request for other included rows with the same shop name. */
+data class SameShopCategoryDraft(
+    val sourceRowNumber: Int,
+    val categoryId: Long,
+    val shopName: String,
+    val shopKey: String,
+    val rowNumbers: List<Int>
+) {
+    init {
+        require(categoryId > 0) { "Category ID must be positive" }
+        require(shopKey.isNotBlank()) { "Shop key is required" }
+        require(rowNumbers.isNotEmpty()) { "At least one other row is required" }
+        require(sourceRowNumber !in rowNumbers) { "The source row is not an apply target" }
     }
 }
 
@@ -115,7 +135,11 @@ data class CsvImportState(
     val categoryNameDraft: CategoryNameDraft? = null,
     val isApplyingCategoryNames: Boolean = false,
     val categoryNameError: String? = null,
-    val categoryNameMessage: String? = null
+    val categoryNameMessage: String? = null,
+    /** Counts from the complete source, including every PDF page. */
+    val rowsFound: Int? = null,
+    val rowsUnreadable: Int? = null,
+    val sameShopCategoryDraft: SameShopCategoryDraft? = null
 ) {
     /** State-only cancellation; the caller does not invoke a repository or save API. */
     fun cancelCategoryNameDraft(): CsvImportState = copy(

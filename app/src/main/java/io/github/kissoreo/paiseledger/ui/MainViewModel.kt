@@ -356,7 +356,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 csvExistingTransactions = existing
                 csvExistingReferences = existingReferences
                 _csvImport.value = CsvImportState(
-                    rows = CsvDuplicates.mark(parsed, existing, existingReferences)
+                    rows = CsvDuplicates.mark(parsed, existing, existingReferences),
+                    rowsFound = parsed.size,
+                    rowsUnreadable = parsed.count { it.unreadable }
                 )
             } catch (error: CsvParseException) {
                 _csvImport.value = CsvImportState(error = error.message ?: "Could not parse CSV.")
@@ -392,10 +394,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val rows = parsed.reviewRows()
                 _csvImport.value = CsvImportState(
                     rows = CsvDuplicates.mark(rows, existing, existingReferences),
+                    rowsFound = parsed.rowsFound,
+                    rowsUnreadable = parsed.rowsUnreadable,
                     suggestionMessage = buildString {
+                        append("Rows found across all pages: ${parsed.rowsFound}; unreadable: ${parsed.rowsUnreadable}. ")
                         append("Review ${rows.size} PDF row(s). Nothing is saved until you confirm.")
                         if (parsed.unreadableRows.isNotEmpty()) {
-                            append(" ${parsed.unreadableRows.size} unreadable row(s) remain excluded.")
+                            append(" Unreadable rows remain excluded until reviewed.")
                         }
                         if (parsed.balanceWarnings.isNotEmpty()) {
                             append(" Running-balance warnings need review.")
@@ -454,6 +459,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rows = _csvImport.value.rows.map { row ->
                 if (row.rowNumber == rowNumber) row.copy(included = included) else row
             },
+            sameShopCategoryDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -463,13 +469,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCsvRowCategory(rowNumber: Int, categoryId: Long?) {
         if (_csvImport.value.isApplyingCategoryNames) return
-        _csvImport.value = _csvImport.value.copy(
-            rows = CsvCategoryRules.assign(_csvImport.value.rows, rowNumber, categoryId),
+        val current = _csvImport.value
+        val rows = CsvCategoryRules.assign(current.rows, rowNumber, categoryId)
+        val sameShopDraft = CsvCategoryRules.sameShopCategoryOffer(
+            rows,
+            rowNumber,
+            categoryId
+        )
+        _csvImport.value = current.copy(
+            rows = rows,
+            sameShopCategoryDraft = sameShopDraft,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
             categoryNameMessage = null
         )
+    }
+
+    /** Applies a category only after the user confirms the same-shop offer. */
+    fun applyCsvCategoryToSameShop() {
+        val current = _csvImport.value
+        val draft = current.sameShopCategoryDraft ?: return
+        _csvImport.value = current.copy(
+            rows = CsvCategoryRules.applyToSameShop(current.rows, draft),
+            sameShopCategoryDraft = null,
+            suggestionMessage = "Applied the category to ${draft.rowNumbers.size} other same-shop row(s). Review and save explicitly.",
+            error = null
+        )
+    }
+
+    fun cancelCsvSameShopCategory() {
+        _csvImport.value = _csvImport.value.copy(sameShopCategoryDraft = null)
     }
 
     /** Accepts one AI - check proposal; saving still requires the explicit Save button. */
@@ -487,6 +517,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _csvImport.value = current.copy(
             rows = CsvCategoryRules.acceptAiProposal(current.rows, rowNumber),
+            sameShopCategoryDraft = null,
             error = null,
             suggestionError = null,
             suggestionMessage = "AI - check accepted for row $rowNumber. Review and save explicitly.",
@@ -527,8 +558,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 aiCheck = false
             )
             val rows = current.rows.map { if (it.rowNumber == rowNumber) edited else it }
+            val rechecked = CsvDuplicates.recheck(
+                rows,
+                csvExistingTransactions,
+                csvExistingReferences
+            )
+            val sameShopDraft = CsvCategoryRules.sameShopCategoryOffer(
+                rechecked,
+                rowNumber,
+                categoryId
+            )
             _csvImport.value = current.copy(
-                rows = CsvDuplicates.recheck(rows, csvExistingTransactions, csvExistingReferences),
+                rows = rechecked,
+                sameShopCategoryDraft = sameShopDraft,
                 error = null,
                 suggestionError = null,
                 suggestionMessage = null,
@@ -554,6 +596,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _csvImport.value = _csvImport.value.copy(
             rows = CsvCategoryRules.applyToSelected(_csvImport.value.rows, categoryId),
+            sameShopCategoryDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -597,6 +640,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 csvExistingTransactions,
                 csvExistingReferences
             ),
+            sameShopCategoryDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -885,6 +929,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val summary = CsvSuggestionSummary.from(updatedRows, result)
                     current.copy(
                         rows = updatedRows,
+                        sameShopCategoryDraft = null,
                         isSuggesting = false,
                         categoryNameDraft = null,
                         categoryNameError = null,
@@ -1132,6 +1177,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _csvImport.update {
                         it.copy(
                             rows = result.rows,
+                            sameShopCategoryDraft = null,
                             categoryNameDraft = null,
                             isApplyingCategoryNames = false,
                             categoryNameError = null,
