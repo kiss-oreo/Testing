@@ -3,7 +3,7 @@
 Use only invented statements, names, account numbers, transaction IDs, UTRs, and
 passwords. Do not use a real bank statement or a real password. The CI unit tests
 use synthetic positioned glyphs; this checklist is for the APK and has not been
-run on a device yet. The build under test is versionCode 15.
+run on a device yet. The current best-match build is versionCode 16.
 
 1. Install the CI-produced debug APK. Confirm the app still has no INTERNET
    permission and that airplane mode does not prevent PDF review.

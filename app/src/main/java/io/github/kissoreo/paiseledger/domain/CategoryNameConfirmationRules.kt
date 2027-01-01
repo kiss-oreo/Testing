@@ -93,16 +93,28 @@ object CategoryNameConfirmationRules {
                         "Missing category ID for ${name.name}"
                     }
                     require(categoryId > 0) { "Category ID must be positive" }
-                    if (source == CategorySuggestionOrigin.AI) {
-                        // The name was reviewed, but the AI row match still needs its own
-                        // explicit Accept action. The category itself may now exist.
+                    if (source == CategorySuggestionOrigin.AI ||
+                        row.matchReason == CategoryMatchReason.SIMILAR
+                    ) {
+                        // The name was reviewed, but a similar/AI row match still
+                        // needs its own explicit Accept action.
                         row.copy(
                             categoryId = null,
                             aiProposal = AiCategoryProposal(categoryId),
-                            aiCheck = true
+                            aiCheck = true,
+                            matchReason = row.matchReason ?: CategoryMatchReason.AI_CHECK,
+                            learnCategory = false
                         )
                     } else {
-                        row.copy(categoryId = categoryId, aiProposal = null, aiCheck = false)
+                        row.copy(
+                            categoryId = categoryId,
+                            aiProposal = null,
+                            aiCheck = false,
+                            matchReason = row.matchReason,
+                            // Creating a missing word/history category does not by
+                            // itself turn an automatic fill into learned history.
+                            learnCategory = false
+                        )
                     }
                 }
             }

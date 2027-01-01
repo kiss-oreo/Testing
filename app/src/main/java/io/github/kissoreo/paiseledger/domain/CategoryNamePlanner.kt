@@ -10,10 +10,7 @@ data class CategoryNameDeterministicDecision(
     }
 }
 
-/**
- * Keyword rules are considered before saved history and AI. A rule can name a
- * new category even when no equivalent category exists yet.
- */
+/** Uses the same history → similar → word → AI evidence order as category drafts. */
 object CategoryNamePlanner {
     fun decide(
         row: CsvReviewRow,
@@ -21,42 +18,27 @@ object CategoryNamePlanner {
         history: List<CategoryHistory>,
         keywordRules: List<KeywordCategoryRule>
     ): CategoryNameDeterministicDecision {
-        if (row.unreadable) return CategoryNameDeterministicDecision()
-        val description = row.transaction.description
-        if (description.isBlank()) return CategoryNameDeterministicDecision()
-
-        val keywordMatches = keywordRules.filter { rule ->
-            rule.keywords.any { keyword -> TextMatcher.containsWords(description, keyword) }
+        if (row.unreadable || row.transaction.description.isBlank()) {
+            return CategoryNameDeterministicDecision()
         }
-        if (keywordMatches.isNotEmpty()) {
-            val compatible = keywordMatches.filter { rule ->
-                rule.requiredKind == null || rule.requiredKind == row.transaction.kind
-            }
-            // A credit-only salary rule must not turn a debit into Salary or
-            // silently route that debit to another AI category.
-            if (compatible.size != keywordMatches.size || compatible.isEmpty()) {
-                return CategoryNameDeterministicDecision()
-            }
-            val names = compatible.map { rule ->
-                CategoryNameRules.canonicalName(rule.categoryName, categories)
-                    ?: return CategoryNameDeterministicDecision()
-            }
-            // Conflicting rules, including Bill/Bills when both exact existing
-            // categories exist, stay reviewable instead of picking one arbitrarily.
-            if (names.map { CategoryNameRules.key(it) }.distinct().size != 1) {
-                return CategoryNameDeterministicDecision()
-            }
-            return CategoryNameDeterministicDecision(name = names.first())
-        }
-
-        // With no keyword match, retain the established history/refunds/UPI and
-        // existing-category safeguards. Null means this row is an AI leftover.
         val deterministic = CategorySuggestionPlanner.deterministicSuggestion(
             row = row,
             categories = categories,
             history = history,
-            keywordRules = emptyList()
+            keywordRules = keywordRules
         ) ?: return CategoryNameDeterministicDecision(needsAi = true)
+
+        // Similar evidence remains a guess and must not be confirmed by the
+        // separate name-creation flow without its Accept action.
+        if (deterministic.matchReason == CategoryMatchReason.SIMILAR) {
+            return CategoryNameDeterministicDecision()
+        }
+        deterministic.requestedCategoryName?.let { name ->
+            // A missing deterministic category is explicitly reviewable; it is
+            // not sent to AI merely because the ledger lacks that category.
+            return CategoryNameDeterministicDecision(name = name)
+        }
+        if (deterministic.unsure) return CategoryNameDeterministicDecision()
         val categoryId = deterministic.categoryId ?: return CategoryNameDeterministicDecision()
         val category = categories.singleOrNull { it.id == categoryId }
             ?: return CategoryNameDeterministicDecision()

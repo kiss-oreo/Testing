@@ -72,26 +72,32 @@ class CategorySuggestionCorpusTest {
 
         val result = inference.run(rows, categories, modelAvailable = false)
         val resolved = result.suggestions.filter { !it.unsure }
+        val missing = result.suggestions.filter { it.requestedCategoryName != null }
         val needsAi = result.needsAiRowNumbers
 
         assertEquals(20, corpus.size)
         assertEquals(0, aiCalls)
         assertEquals(16, resolved.size)
-        assertEquals(listOf(17, 18, 19, 20), needsAi)
-        assertEquals(listOf(17, 18, 19, 20), result.failedRowNumbers)
-        assertEquals(4, result.unsureCount)
+        assertEquals(listOf(18), missing.map { it.rowNumber })
+        assertEquals("Stores", missing.single().requestedCategoryName)
+        assertEquals(listOf(17, 19, 20), needsAi)
+        assertEquals(listOf(17, 19, 20), result.failedRowNumbers)
+        assertEquals(3, result.unsureCount)
         assertEquals(20, result.suggestions.size)
-        assertEquals(20, resolved.size + needsAi.size)
-        assertEquals(needsAi, result.suggestions.filter { it.unsure }.map { it.rowNumber })
+        assertEquals(20, resolved.size + needsAi.size + missing.size)
+        assertEquals(
+            needsAi,
+            result.suggestions.filter { it.unsure && it.requestedCategoryName == null }.map { it.rowNumber }
+        )
         resolved.forEach { suggestion ->
             val expected = categories.single {
                 it.name == corpus[suggestion.rowNumber - 1].expectedCategory
             }
             assertEquals(expected.id, suggestion.categoryId)
         }
-        result.suggestions.filter { it.unsure }.forEach { suggestion ->
+        result.suggestions.filter { it.unsure && it.requestedCategoryName == null }.forEach { suggestion ->
             assertTrue(suggestion.rowNumber in needsAi)
         }
-        println("FAKE_CORPUS rules=${resolved.size} needsAI=${needsAi.size}")
+        println("FAKE_CORPUS rules=${resolved.size} needsAI=${needsAi.size} missing=${missing.size}")
     }
 }

@@ -18,15 +18,23 @@ data class CategorySuggestionResult(
         get() = needsAiRowNumbers.size
 
     val unsureCount: Int
-        get() = suggestions.count { it.unsure }
+        get() = suggestions.count { it.unsure && it.requestedCategoryName == null }
 
     val aiCheckCount: Int
         get() = suggestions.count { it.origin == CategorySuggestionOrigin.AI }
 
-    /** Only an actual category guess needs the Accept action; AI Unsure does not. */
+    val missingCategoryRowNumbers: List<Int>
+        get() = suggestions.filter { it.requestedCategoryName != null }.map { it.rowNumber }
+
+    /** Only an actual category guess needs the Accept action; Unsure does not. */
     val aiGuessCount: Int
         get() = suggestions.count {
             it.origin == CategorySuggestionOrigin.AI && !it.unsure
+        }
+
+    val similarGuessCount: Int
+        get() = suggestions.count {
+            it.matchReason == CategoryMatchReason.SIMILAR && !it.unsure
         }
 }
 
@@ -48,14 +56,17 @@ class CategorySuggestionInference(
         require(rows.map { it.rowNumber }.toSet().size == rows.size) {
             "Row numbers must be unique"
         }
-        val originalGrammar = CategorySuggestionRules.grammar(categories)
+        // An empty ledger can still use deterministic catalog evidence and its
+        // explicit creation offer, but cannot run the existing-category AI grammar.
+        val originalGrammar = if (categories.isEmpty()) "" else CategorySuggestionRules.grammar(categories)
         val suggestions = mutableListOf<CategorySuggestion>()
         val failedRows = mutableListOf<Int>()
         val pendingRows = mutableListOf<CsvReviewRow>()
 
         rows.filter { it.included && !it.unreadable }.forEach { row ->
-            // A category already chosen in this review is a manual/confirmed override.
-            if (row.categoryId != null) return@forEach
+            // A category or an unconfirmed review proposal is already a manual
+            // review state and must not be overwritten by another suggestion run.
+            if (row.categoryId != null || row.aiProposal != null || row.aiCheck) return@forEach
             val deterministic = CategorySuggestionPlanner.deterministicSuggestion(
                 row,
                 categories,
@@ -66,7 +77,7 @@ class CategorySuggestionInference(
         }
 
         val needsAiRows = pendingRows.map { it.rowNumber }
-        if (!modelAvailable) {
+        if (!modelAvailable || categories.isEmpty()) {
             // No AI result exists in this case, so these are plain Unsure drafts.
             pendingRows.forEach { row ->
                 suggestions += CategorySuggestion(row.rowNumber, null, unsure = true)
@@ -114,7 +125,10 @@ class CategorySuggestionInference(
         currentCoroutineContext().ensureActive()
         return try {
             val parsed = CategorySuggestionRules.parse(response, row, categories)
-                .copy(origin = CategorySuggestionOrigin.AI)
+                .copy(
+                    origin = CategorySuggestionOrigin.AI,
+                    matchReason = CategoryMatchReason.AI_CHECK
+                )
             AiResponse.valid(parsed)
         } catch (_: CategorySuggestionException) {
             AiResponse.invalid()
@@ -176,7 +190,8 @@ class CategorySuggestionInference(
         row.rowNumber,
         null,
         unsure = true,
-        origin = CategorySuggestionOrigin.AI
+        origin = CategorySuggestionOrigin.AI,
+        matchReason = CategoryMatchReason.AI_CHECK
     )
 
     private data class AiResponse(

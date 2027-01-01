@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -22,7 +23,7 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun `Room migration one to two preserves transactions and adds ledger tables`() {
+    fun `Room migrations preserve transactions and add ledger tables`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.deleteDatabase(TEST_DATABASE)
         val occurredOn = LocalDate.of(2026, 1, 15)
@@ -30,14 +31,18 @@ class AppDatabaseMigrationTest {
         try {
             createVersionOneDatabase(context, occurredOn)
 
-            // Opening the real Room database makes Room detect v1, run MIGRATION_1_2,
-            // and validate the resulting v2 schema. No destructive fallback is used.
+            // Opening the real Room database makes Room run all additive migrations,
+            // and validate the resulting v4 schema. No destructive fallback is used.
             val database = Room.databaseBuilder(
                 context,
                 AppDatabase::class.java,
                 TEST_DATABASE
             )
-                .addMigrations(AppDatabase.MIGRATION_1_2)
+                .addMigrations(
+                    AppDatabase.MIGRATION_1_2,
+                    AppDatabase.MIGRATION_2_3,
+                    AppDatabase.MIGRATION_3_4
+                )
                 .build()
             try {
                 val transaction = runBlocking { database.transactionDao().findById(1L) }
@@ -47,13 +52,18 @@ class AppDatabaseMigrationTest {
                 assertEquals("Fake test purchase", transaction.description)
                 assertEquals("Fake test note", transaction.note)
                 assertEquals(occurredOn, transaction.occurredOn)
+                assertTrue(transaction.categoryConfirmed)
 
                 val categories = runBlocking { database.categoryDao().observeAll().first() }
                 val budgets = runBlocking { database.budgetDao().observeAll().first() }
                 assertEquals(0, categories.size)
                 assertEquals(0, budgets.size)
                 assertEquals(
-                    2,
+                    0,
+                    database.shopCorrectionDao().getAll().size
+                )
+                assertEquals(
+                    4,
                     database.openHelper.readableDatabase.version
                 )
             } finally {

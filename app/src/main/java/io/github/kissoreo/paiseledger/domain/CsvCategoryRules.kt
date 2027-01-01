@@ -9,7 +9,13 @@ object CsvCategoryRules {
     ): List<CsvReviewRow> = rows.map { row ->
         if (row.rowNumber == rowNumber) {
             // Choosing or clearing a category is an explicit review decision.
-            row.copy(categoryId = categoryId, aiProposal = null, aiCheck = false)
+            row.copy(
+                categoryId = categoryId,
+                aiProposal = null,
+                aiCheck = false,
+                matchReason = null,
+                learnCategory = categoryId != null
+            )
         } else {
             row
         }
@@ -20,7 +26,13 @@ object CsvCategoryRules {
         require(categoryId > 0) { "Category ID must be positive" }
         return rows.map { row ->
             if (row.included && !row.unreadable) {
-                row.copy(categoryId = categoryId, aiProposal = null, aiCheck = false)
+                row.copy(
+                    categoryId = categoryId,
+                    aiProposal = null,
+                    aiCheck = false,
+                    matchReason = null,
+                    learnCategory = true
+                )
             } else {
                 row
             }
@@ -40,12 +52,12 @@ object CsvCategoryRules {
         val source = rows.firstOrNull { it.rowNumber == rowNumber } ?: return null
         if (!source.included || source.unreadable) return null
         val shopName = StatementReferenceRules.shopName(source.transaction.description)
+            ?: ShopNameMatcher.displayName(source.transaction.description)
             ?: return null
-        val shopKey = StatementReferenceRules.shopKey(source.transaction.description)
-            ?: return null
+        val shopKey = ShopNameMatcher.key(source.transaction.description) ?: return null
         val targets = rows.filter { row ->
             row.rowNumber != rowNumber && row.included && !row.unreadable &&
-                StatementReferenceRules.shopKey(row.transaction.description) == shopKey
+                ShopNameMatcher.key(row.transaction.description) == shopKey
         }
         if (targets.isEmpty()) return null
         return SameShopCategoryDraft(
@@ -65,39 +77,77 @@ object CsvCategoryRules {
         val targets = draft.rowNumbers.toSet()
         return rows.map { row ->
             if (row.rowNumber in targets && row.included && !row.unreadable &&
-                StatementReferenceRules.shopKey(row.transaction.description) == draft.shopKey
+                ShopNameMatcher.key(row.transaction.description) == draft.shopKey
             ) {
-                row.copy(categoryId = draft.categoryId, aiProposal = null, aiCheck = false)
+                row.copy(
+                    categoryId = draft.categoryId,
+                    aiProposal = null,
+                    aiCheck = false,
+                    matchReason = null,
+                    learnCategory = true
+                )
             } else {
                 row
             }
         }
     }
 
-    /** Only confirmed/manual/rule-reviewed choices may become future history. */
+    /** Only explicit manual choices and accepted guesses may become future history. */
     fun confirmedHistory(rows: List<CsvReviewRow>): List<CategoryHistory> = rows.mapNotNull { row ->
         val categoryId = row.categoryId
-        if (categoryId != null && !row.isAiCheck && !row.unreadable) {
-            CategoryHistory(row.transaction.description, categoryId)
+        if (categoryId != null && row.learnCategory && !row.isPendingProposal &&
+            !row.aiCheck && !row.unreadable
+        ) {
+            CategoryHistory(
+                description = row.transaction.description,
+                categoryId = categoryId,
+                categoryName = null,
+                isCorrection = true
+            )
         } else {
             null
         }
     }
 
-    /** Accepts a valid AI proposal as one explicit review action. */
+    /** Accepts a valid similar/AI proposal as one explicit review action. */
     fun acceptAiProposal(rows: List<CsvReviewRow>, rowNumber: Int): List<CsvReviewRow> =
-        rows.map { row ->
-            if (row.rowNumber != rowNumber || row.unreadable) {
-                row
-            } else {
-                val proposal = row.aiProposal
-                if (proposal == null) row else row.copy(
-                    categoryId = proposal.categoryId,
-                    aiProposal = null,
-                    aiCheck = false
-                )
-            }
+        acceptProposals(rows, setOf(rowNumber))
+
+    /** Accepts only the rows in an already confirmed Accept all list. */
+    fun acceptProposals(
+        rows: List<CsvReviewRow>,
+        rowNumbers: Set<Int>
+    ): List<CsvReviewRow> = rows.map { row ->
+        if (row.rowNumber !in rowNumbers || row.unreadable) {
+            row
+        } else {
+            val proposal = row.aiProposal
+            if (proposal == null) row else row.copy(
+                categoryId = proposal.categoryId,
+                aiProposal = null,
+                aiCheck = false,
+                matchReason = row.matchReason ?: CategoryMatchReason.AI_CHECK,
+                learnCategory = true
+            )
         }
+    }
+
+    /** Builds the exact row list that the Accept all dialog must confirm. */
+    fun acceptAllOffer(rows: List<CsvReviewRow>): CategoryAcceptAllDraft? {
+        val proposals = rows.filter { row ->
+            row.included && !row.unreadable && row.aiProposal != null
+        }.map { row ->
+            val proposal = requireNotNull(row.aiProposal)
+            CategoryProposalAcceptance(
+                rowNumber = row.rowNumber,
+                categoryId = proposal.categoryId,
+                reason = row.matchReason ?: CategoryMatchReason.AI_CHECK,
+                shopName = ShopNameMatcher.displayName(row.transaction.description)
+                    ?: row.transaction.description
+            )
+        }
+        return if (proposals.isEmpty()) null else CategoryAcceptAllDraft(proposals)
+    }
 
     fun needsAiConfirmation(row: CsvReviewRow): Boolean =
         row.included && !row.unreadable && row.aiProposal != null
@@ -107,7 +157,10 @@ object CsvCategoryRules {
 
     fun needsCategory(row: CsvReviewRow): Boolean {
         val categoryId = row.categoryId
-        return row.included && !row.unreadable && (categoryId == null || categoryId <= 0)
+        // A pending proposal is handled by the Accept action, not mislabeled as
+        // an evidence-free Unsure row. AI Unsure still needs a category.
+        return row.included && !row.unreadable && row.aiProposal == null &&
+            (categoryId == null || categoryId <= 0)
     }
 
     /** Included rows with no usable category, identified by their CSV row number. */

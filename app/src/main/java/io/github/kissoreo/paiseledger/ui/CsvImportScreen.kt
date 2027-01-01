@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
+import io.github.kissoreo.paiseledger.domain.CategoryMatchReason
 import io.github.kissoreo.paiseledger.domain.CategoryNameDraft
 import io.github.kissoreo.paiseledger.domain.CategoryNameRules
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionOrigin
@@ -74,6 +75,9 @@ fun CsvImportScreen(
     onRemove: (Int) -> Unit,
     onCategorySelected: (Int, Long?) -> Unit,
     onAcceptAi: (Int) -> Unit,
+    onAcceptAll: () -> Unit,
+    onConfirmAcceptAll: () -> Unit,
+    onCancelAcceptAll: () -> Unit,
     onApplyCategoryToSelected: (Long) -> Unit,
     onApplyCategoryToSameShop: () -> Unit,
     onCancelSameShopCategory: () -> Unit,
@@ -194,7 +198,7 @@ fun CsvImportScreen(
             if (aiConfirmationRows.isNotEmpty()) {
                 item {
                     Text(
-                        "Accept or edit AI - check for row(s): ${aiConfirmationRows.joinToString()}",
+                        "Accept or edit pending suggestion for row(s): ${aiConfirmationRows.joinToString()}",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -244,7 +248,19 @@ fun CsvImportScreen(
                 Text("Selected rows means Included. You can override any row's category afterwards.")
             }
             item {
-                Text("Suggestions are drafts only. AI - check needs one tap to accept; you can override any row afterwards.")
+                Text("Suggestions are drafts only. similar and AI - check need one tap to accept; you can override any row afterwards.")
+            }
+            if (aiConfirmationRows.isNotEmpty()) {
+                item {
+                    Button(
+                        onClick = onAcceptAll,
+                        enabled = !state.isSaving && !state.isSuggesting &&
+                            !state.isApplyingCategoryNames && state.categoryNameDraft == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Accept all")
+                    }
+                }
             }
             item {
                 Button(
@@ -259,9 +275,9 @@ fun CsvImportScreen(
             item {
                 Text(
                     if (modelReady) {
-                        "Existing-category suggestions use history and keywords first, then only existing categories; nothing saves automatically."
+                        "Best match: same-shop history, similar history, built-in offline words, then AI. Nothing saves automatically."
                     } else {
-                        "History and keyword drafts work now. Load a model on the AI tab for unresolved rows."
+                        "History, similar review, and built-in offline words work now. Load a model for unresolved rows."
                     }
                 )
             }
@@ -327,6 +343,7 @@ fun CsvImportScreen(
                     onClick = onSave,
                     enabled = includedCount > 0 && missingCategoryRows.isEmpty() &&
                         aiConfirmationRows.isEmpty() && invalidRows.isEmpty() &&
+                        state.acceptAllDraft == null && state.sameShopCategoryDraft == null &&
                         !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -370,6 +387,31 @@ fun CsvImportScreen(
                 TextButton(onClick = onCancelSameShopCategory) {
                     Text("Keep only this row")
                 }
+            }
+        )
+    }
+
+    state.acceptAllDraft?.let { draft ->
+        val confirmationList = draft.proposals.joinToString("\n") { proposal ->
+            val categoryName = categories.firstOrNull { it.id == proposal.categoryId }?.name
+                ?: "Category unavailable"
+            "Row ${proposal.rowNumber} • ${proposal.shopName} → $categoryName (${proposal.reason.label})"
+        }
+        AlertDialog(
+            onDismissRequest = onCancelAcceptAll,
+            title = { Text("Accept all category guesses?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm each row below. Transaction IDs and UTRs are not shop keys.")
+                    Text(confirmationList)
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onConfirmAcceptAll) { Text("Accept all") }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelAcceptAll) { Text("Cancel") }
             }
         )
     }
@@ -692,10 +734,14 @@ private fun CsvReviewCard(
             row.warning?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)
             }
+            row.matchReason?.let { reason ->
+                Text("Match: ${reason.label}", style = MaterialTheme.typography.bodySmall)
+            }
             val aiProposal = row.aiProposal
-            if (row.isAiCheck && !row.unreadable) {
+            val pendingReason = row.matchReason ?: CategoryMatchReason.AI_CHECK
+            if ((row.isAiCheck || row.isPendingProposal) && !row.unreadable) {
                 Text(
-                    "AI - check",
+                    pendingReason.label,
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall
                 )
@@ -710,7 +756,13 @@ private fun CsvReviewCard(
                         enabled = enabled && proposedCategory != null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Accept AI - check")
+                        Text(
+                            if (pendingReason == CategoryMatchReason.SIMILAR) {
+                                "Accept similar"
+                            } else {
+                                "Accept AI - check"
+                            }
+                        )
                     }
                 } else {
                     Text(
@@ -723,12 +775,16 @@ private fun CsvReviewCard(
                 categories = categories,
                 selectedId = row.categoryId,
                 onSelected = onCategorySelected,
-                placeholder = if (row.isAiCheck) "AI - check" else "Unsure",
+                placeholder = if (row.isAiCheck || row.isPendingProposal) {
+                    pendingReason.label
+                } else {
+                    "Unsure"
+                },
                 enabled = enabled && !row.unreadable
             )
             if (aiProposal != null) {
                 Text(
-                    "Accept or edit AI - check before saving row ${row.rowNumber}.",
+                    "Accept or edit ${pendingReason.label} before saving row ${row.rowNumber}.",
                     color = MaterialTheme.colorScheme.error
                 )
             } else if (CsvCategoryRules.needsCategory(row) && !row.isAiCheck) {

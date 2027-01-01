@@ -78,6 +78,18 @@ interface CategoryDao {
 }
 
 @Dao
+interface ShopCorrectionDao {
+    @Query("SELECT * FROM shop_category_corrections ORDER BY shopKey")
+    suspend fun getAll(): List<ShopCategoryCorrectionEntity>
+
+    @Query("SELECT * FROM shop_category_corrections WHERE shopKey = :shopKey")
+    suspend fun find(shopKey: String): ShopCategoryCorrectionEntity?
+
+    @Upsert
+    suspend fun upsert(correction: ShopCategoryCorrectionEntity)
+}
+
+@Dao
 interface BudgetDao {
     @Query("SELECT * FROM budgets ORDER BY month DESC, categoryId")
     fun observeAll(): Flow<List<BudgetEntity>>

@@ -1,5 +1,6 @@
 package io.github.kissoreo.paiseledger.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -23,7 +24,10 @@ data class TransactionEntity(
     val categoryId: Long,
     val description: String,
     val occurredOn: LocalDate,
-    val note: String = ""
+    val note: String = "",
+    /** False for automatic word/history fills; true for manual or accepted choices. */
+    @ColumnInfo(defaultValue = "1")
+    val categoryConfirmed: Boolean = true
 ) {
     init {
         require(amountPaise >= 0) { "Transaction amount cannot be negative" }
@@ -35,6 +39,15 @@ data class TransactionEntity(
 data class CategoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String
+)
+
+/** A manual shop correction, keyed without transaction IDs or UTRs. */
+@Entity(tableName = "shop_category_corrections")
+data class ShopCategoryCorrectionEntity(
+    @PrimaryKey val shopKey: String,
+    val categoryId: Long,
+    val categoryName: String,
+    val shopName: String
 )
 
 @Entity(

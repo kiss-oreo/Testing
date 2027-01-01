@@ -25,6 +25,29 @@ data class AiCategoryProposal(val categoryId: Long) {
     }
 }
 
+/** One row in the explicit Accept all confirmation list. */
+data class CategoryProposalAcceptance(
+    val rowNumber: Int,
+    val categoryId: Long,
+    val reason: CategoryMatchReason,
+    val shopName: String
+) {
+    init {
+        require(rowNumber > 0) { "Row number must be positive" }
+        require(categoryId > 0L) { "Category ID must be positive" }
+        require(shopName.isNotBlank()) { "Shop name is required" }
+    }
+}
+
+data class CategoryAcceptAllDraft(val proposals: List<CategoryProposalAcceptance>) {
+    init {
+        require(proposals.isNotEmpty()) { "Accept all needs at least one proposal" }
+        require(proposals.map { it.rowNumber }.distinct().size == proposals.size) {
+            "Accept all rows must be unique"
+        }
+    }
+}
+
 data class CsvReviewRow(
     val rowNumber: Int,
     val transaction: CsvTransaction,
@@ -32,8 +55,12 @@ data class CsvReviewRow(
     val duplicate: Boolean = false,
     val included: Boolean = true,
     val aiProposal: AiCategoryProposal? = null,
-    /** Marks an AI result, including AI Unsure, without confirming a category. */
+    /** Marks an unconfirmed AI result, including AI Unsure. */
     val aiCheck: Boolean = false,
+    /** Evidence shown beside the row; accepted guesses retain their original reason. */
+    val matchReason: CategoryMatchReason? = null,
+    /** True only for an explicit manual choice or an accepted guess. */
+    val learnCategory: Boolean = categoryId != null && aiProposal == null && !aiCheck,
     /**
      * PDF rows can have unreadable fields. The transaction is a non-financial
      * placeholder in that case; display* uses the extracted fragments instead.
@@ -59,7 +86,11 @@ data class CsvReviewRow(
 
     /** True for every AI result; a null proposal means the AI result was Unsure. */
     val isAiCheck: Boolean
-        get() = aiCheck || aiProposal != null
+        get() = aiCheck || (matchReason == null && aiProposal != null)
+
+    /** Similar and AI guesses are both unconfirmed and must not be saved. */
+    val isPendingProposal: Boolean
+        get() = aiProposal != null
 
     val isUnreadable: Boolean
         get() = unreadable
@@ -139,11 +170,14 @@ data class CsvImportState(
     /** Counts from the complete source, including every PDF page. */
     val rowsFound: Int? = null,
     val rowsUnreadable: Int? = null,
-    val sameShopCategoryDraft: SameShopCategoryDraft? = null
+    val sameShopCategoryDraft: SameShopCategoryDraft? = null,
+    /** Explicit row list shown before accepting every pending guess. */
+    val acceptAllDraft: CategoryAcceptAllDraft? = null
 ) {
     /** State-only cancellation; the caller does not invoke a repository or save API. */
     fun cancelCategoryNameDraft(): CsvImportState = copy(
         isSuggesting = false,
+        acceptAllDraft = null,
         categoryNameDraft = null,
         categoryNameError = null,
         categoryNameMessage = null

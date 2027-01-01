@@ -10,16 +10,28 @@ enum class CategorySuggestionOrigin {
     AI
 }
 
+/** The user-visible evidence for a category draft. */
+enum class CategoryMatchReason(val label: String) {
+    HISTORY("history"),
+    SIMILAR("similar"),
+    WORD("word"),
+    AI_CHECK("AI - check")
+}
+
 /**
  * A draft category assignment; this type never writes to the database.
  * A null category with unsure=true is the explicit, reviewable Unsure choice.
- * AI origins remain proposals until the user accepts or edits them in review.
+ * AI and similar origins remain proposals until the user accepts or edits them.
+ * requestedCategoryName is used only when deterministic evidence names a category
+ * which is not in the ledger yet; it is never an AI-created category.
  */
 data class CategorySuggestion(
     val rowNumber: Int,
     val categoryId: Long?,
     val unsure: Boolean = categoryId == null,
-    val origin: CategorySuggestionOrigin = CategorySuggestionOrigin.RULE
+    val origin: CategorySuggestionOrigin = CategorySuggestionOrigin.RULE,
+    val matchReason: CategoryMatchReason? = null,
+    val requestedCategoryName: String? = null
 ) {
     init {
         require(unsure == (categoryId == null)) {
@@ -27,6 +39,12 @@ data class CategorySuggestion(
         }
         require(unsure || (categoryId != null && categoryId > 0)) {
             "Category ID must be positive"
+        }
+        require(requestedCategoryName == null || (unsure && categoryId == null)) {
+            "A missing category name must remain an Unsure draft"
+        }
+        require(requestedCategoryName == null || requestedCategoryName.isNotBlank()) {
+            "A requested category name must not be blank"
         }
     }
 }
@@ -182,7 +200,7 @@ object CategorySuggestionRules {
         }
     }
 
-    /** Applies validated suggestions to memory; AI proposals still need confirmation. */
+    /** Applies validated suggestions to memory; guesses still need confirmation. */
     fun applySuggestions(
         rows: List<CsvReviewRow>,
         suggestions: List<CategorySuggestion>
@@ -192,17 +210,44 @@ object CategorySuggestionRules {
             val suggestion = byRow[row.rowNumber]
             if (!row.included || row.unreadable || suggestion == null) {
                 row
-            } else if (suggestion.origin == CategorySuggestionOrigin.AI) {
+            } else if (suggestion.requestedCategoryName != null) {
+                // The ViewModel opens the existing reviewed name-creation flow.
+                // Do not silently turn a missing category into a saved ID.
+                row.copy(
+                    categoryId = null,
+                    aiProposal = null,
+                    aiCheck = false,
+                    matchReason = suggestion.matchReason,
+                    learnCategory = false
+                )
+            } else if (suggestion.origin == CategorySuggestionOrigin.AI ||
+                suggestion.matchReason == CategoryMatchReason.SIMILAR
+            ) {
                 row.copy(
                     categoryId = null,
                     aiProposal = suggestion.categoryId?.let(::AiCategoryProposal),
-                    aiCheck = true
+                    aiCheck = true,
+                    matchReason = suggestion.matchReason
+                        ?: CategoryMatchReason.AI_CHECK,
+                    learnCategory = false
+                )
+            } else if (suggestion.unsure) {
+                row.copy(
+                    categoryId = null,
+                    aiProposal = null,
+                    aiCheck = suggestion.origin == CategorySuggestionOrigin.AI,
+                    matchReason = suggestion.matchReason,
+                    learnCategory = false
                 )
             } else {
+                // History and word drafts are deterministic assignments, not new
+                // shop corrections. A later manual choice can still learn them.
                 row.copy(
                     categoryId = suggestion.categoryId,
                     aiProposal = null,
-                    aiCheck = false
+                    aiCheck = false,
+                    matchReason = suggestion.matchReason,
+                    learnCategory = false
                 )
             }
         }
