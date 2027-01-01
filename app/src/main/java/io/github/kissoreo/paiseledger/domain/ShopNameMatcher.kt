@@ -55,7 +55,18 @@ object ShopNameMatcher {
         if (firstKey.none { it.isLetter() } || secondKey.none { it.isLetter() }) return false
         if (minOf(firstKey.length, secondKey.length) < 4) return false
         val allowedEdits = if (maxOf(firstKey.length, secondKey.length) >= 12) 2 else 1
-        return editDistanceAtMost(firstKey, secondKey, allowedEdits)
+        return editDistanceAtMost(firstKey, secondKey, allowedEdits) ||
+            isSingleAdjacentTransposition(firstKey, secondKey)
+    }
+
+    private fun isSingleAdjacentTransposition(first: String, second: String): Boolean {
+        if (first.length != second.length) return false
+        val differences = first.indices.filter { first[it] != second[it] }
+        if (differences.size != 2 || differences[1] != differences[0] + 1) return false
+        val firstIndex = differences[0]
+        val secondIndex = differences[1]
+        return first[firstIndex] == second[secondIndex] &&
+            first[secondIndex] == second[firstIndex]
     }
 
     private fun sameTokens(first: String, second: String): Boolean {
