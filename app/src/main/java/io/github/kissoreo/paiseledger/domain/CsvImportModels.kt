@@ -1,7 +1,6 @@
 package io.github.kissoreo.paiseledger.domain
 
 import java.time.LocalDate
-import java.util.Locale
 
 data class CsvTransaction(
     val amountPaise: Long,
@@ -34,7 +33,18 @@ data class CsvReviewRow(
     val included: Boolean = true,
     val aiProposal: AiCategoryProposal? = null,
     /** Marks an AI result, including AI Unsure, without confirming a category. */
-    val aiCheck: Boolean = false
+    val aiCheck: Boolean = false,
+    /**
+     * PDF rows can have unreadable fields. The transaction is a non-financial
+     * placeholder in that case; display* uses the extracted fragments instead.
+     * Such rows are never actionable until a reviewed edit validates them.
+     */
+    val unreadable: Boolean = false,
+    val warning: String? = null,
+    val reference: String? = null,
+    val sourceNote: String? = null,
+    val reviewAmountText: String? = null,
+    val reviewDateText: String? = null
 ) {
     init {
         require(categoryId == null || aiProposal == null) {
@@ -48,6 +58,49 @@ data class CsvReviewRow(
     /** True for every AI result; a null proposal means the AI result was Unsure. */
     val isAiCheck: Boolean
         get() = aiCheck || aiProposal != null
+
+    val isUnreadable: Boolean
+        get() = unreadable
+
+    val displayAmountText: String
+        get() = reviewAmountText ?: InrMoney.format(transaction.amountPaise)
+
+    val displayDateText: String
+        get() = reviewDateText ?: LedgerDates.format(transaction.occurredOn)
+
+    companion object {
+        /** A placeholder is never a transaction and can never reach a save/AI path. */
+        fun unreadable(
+            rowNumber: Int,
+            description: String,
+            amountText: String = "",
+            dateText: String = "",
+            kind: TransactionKind = TransactionKind.EXPENSE,
+            warning: String? = null,
+            reference: String? = null,
+            sourceNote: String? = null
+        ): CsvReviewRow {
+            val safeDescription = description.trim().ifEmpty { "Unreadable statement row" }
+            return CsvReviewRow(
+                rowNumber = rowNumber,
+                transaction = CsvTransaction(
+                    amountPaise = 0L,
+                    currency = INR,
+                    kind = kind,
+                    description = safeDescription,
+                    // This sentinel is hidden by displayDateText and is never saved.
+                    occurredOn = LocalDate.of(1970, 1, 1)
+                ),
+                included = false,
+                unreadable = true,
+                warning = warning,
+                reference = reference,
+                sourceNote = sourceNote,
+                reviewAmountText = amountText,
+                reviewDateText = dateText
+            )
+        }
+    }
 }
 
 data class CsvImportState(
@@ -70,46 +123,5 @@ data class CsvImportState(
         categoryNameDraft = null,
         categoryNameError = null,
         categoryNameMessage = null
-    )
-}
-
-/** Flags possible duplicates without deleting or changing any transaction. */
-object CsvDuplicates {
-    private data class Key(
-        val occurredOn: LocalDate,
-        val amountPaise: Long,
-        val kind: TransactionKind,
-        val description: String
-    )
-
-    fun mark(
-        rows: List<CsvReviewRow>,
-        existing: List<CsvTransaction>
-    ): List<CsvReviewRow> {
-        val existingKeys = existing.map(::key).toSet()
-        val seen = mutableSetOf<Key>()
-        return rows.map { row ->
-            val rowKey = key(row.transaction)
-            val duplicate = rowKey in existingKeys || !seen.add(rowKey)
-            row.copy(duplicate = duplicate, included = !duplicate)
-        }
-    }
-
-    /** Rechecks warnings after an edit while preserving the reviewed inclusion choice. */
-    fun recheck(
-        rows: List<CsvReviewRow>,
-        existing: List<CsvTransaction>
-    ): List<CsvReviewRow> {
-        val marked = mark(rows, existing)
-        return rows.mapIndexed { index, row -> row.copy(duplicate = marked[index].duplicate) }
-    }
-
-    private fun key(transaction: CsvTransaction): Key = Key(
-        occurredOn = transaction.occurredOn,
-        amountPaise = transaction.amountPaise,
-        kind = transaction.kind,
-        description = transaction.description.trim()
-            .replace(Regex("\\s+"), " ")
-            .lowercase(Locale.ROOT)
     )
 }

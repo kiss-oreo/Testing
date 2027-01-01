@@ -22,7 +22,7 @@ object CategorySuggestionPlanner {
         history: List<CategoryHistory>,
         keywordRules: List<KeywordCategoryRule> = KeywordCategoryRules.defaults
     ): CategorySuggestion? {
-        if (row.transaction.description.isBlank()) return null
+        if (row.unreadable || row.transaction.description.isBlank()) return null
         val description = row.transaction.description
         val validIds = categories.map { it.id }.toSet()
 

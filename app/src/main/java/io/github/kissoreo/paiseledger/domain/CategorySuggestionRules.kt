@@ -50,6 +50,7 @@ object CategorySuggestionRules {
     private val quotes = listOf('"', '\'', '`')
 
     fun prompt(row: CsvReviewRow, categories: List<CategoryChoice>): String {
+        require(!row.unreadable) { "Unreadable rows must be reviewed before AI use" }
         validateCategories(categories)
         val description = row.transaction.description
             .replace('\r', ' ')
@@ -189,7 +190,7 @@ object CategorySuggestionRules {
         val byRow = suggestions.associate { it.rowNumber to it }
         return rows.map { row ->
             val suggestion = byRow[row.rowNumber]
-            if (!row.included || suggestion == null) {
+            if (!row.included || row.unreadable || suggestion == null) {
                 row
             } else if (suggestion.origin == CategorySuggestionOrigin.AI) {
                 row.copy(

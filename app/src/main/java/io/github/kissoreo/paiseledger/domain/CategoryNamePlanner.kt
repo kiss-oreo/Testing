@@ -21,6 +21,7 @@ object CategoryNamePlanner {
         history: List<CategoryHistory>,
         keywordRules: List<KeywordCategoryRule>
     ): CategoryNameDeterministicDecision {
+        if (row.unreadable) return CategoryNameDeterministicDecision()
         val description = row.transaction.description
         if (description.isBlank()) return CategoryNameDeterministicDecision()
 

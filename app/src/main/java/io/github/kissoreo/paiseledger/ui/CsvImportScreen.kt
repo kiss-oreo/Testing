@@ -46,7 +46,6 @@ import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvReviewRules
-import io.github.kissoreo.paiseledger.domain.InrMoney
 import io.github.kissoreo.paiseledger.domain.LedgerDates
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
@@ -61,6 +60,7 @@ fun CsvImportScreen(
     categories: List<CategoryEntity>,
     modelReady: Boolean,
     onPickFile: () -> Unit,
+    onPickPdf: () -> Unit,
     onSuggestCategories: () -> Unit,
     onSuggestCategoryNames: () -> Unit,
     onUpdateCategoryName: (String, String) -> Unit,
@@ -101,9 +101,9 @@ fun CsvImportScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { Text("Import bank CSV", style = MaterialTheme.typography.headlineMedium) }
+        item { Text("Import bank statements", style = MaterialTheme.typography.headlineMedium) }
         item {
-            Text("Choose a CSV from your device. Nothing is saved until you review and confirm.")
+            Text("Choose a CSV or Canara, Axis, or PhonePe PDF. Offline and INR only. Nothing is saved until you review and confirm.")
         }
         item {
             Button(
@@ -112,7 +112,17 @@ fun CsvImportScreen(
                     !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another file")
+                Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another CSV")
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = onPickPdf,
+                enabled = !state.isLoading && !state.isSaving && !state.isSuggesting &&
+                    !state.isApplyingCategoryNames && state.categoryNameDraft == null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (state.rows.isEmpty()) "Choose PDF statement" else "Choose another PDF")
             }
         }
         if (state.isLoading || state.isSaving || state.isSuggesting ||
@@ -127,7 +137,7 @@ fun CsvImportScreen(
                             state.isSaving -> "Saving reviewed rows…"
                             state.isApplyingCategoryNames -> "Confirming category names…"
                             state.isSuggesting -> "Suggesting categories on device…"
-                            else -> "Reading CSV…"
+                            else -> "Reading statement…"
                         }
                     )
                 }
@@ -171,7 +181,7 @@ fun CsvImportScreen(
             if (invalidRows.isNotEmpty()) {
                 item {
                     Text(
-                        "Positive amount and description needed for row(s): ${invalidRows.joinToString()}",
+                        "Valid amount, date, and description needed for row(s): ${invalidRows.joinToString()}",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -325,7 +335,7 @@ fun CsvImportScreen(
             }
         } else if (!state.isLoading) {
             item {
-                Text("Supported layouts include date, description, amount, debit/credit, and Dr/Cr columns.")
+                Text("CSV layouts and positioned-text Canara, Axis, and PhonePe PDF statements are supported. Google Pay is not enabled yet.")
             }
             item {
                 Text("Indian rupees only. Import text such as UPI, IMPS and NEFT stays in the narration.")
@@ -488,12 +498,14 @@ private fun CsvReviewEditorDialog(
 ) {
     val context = LocalContext.current
     var amount by remember(row.rowNumber) {
-        mutableStateOf(InrMoney.format(row.transaction.amountPaise))
+        mutableStateOf(row.displayAmountText)
     }
     var kind by remember(row.rowNumber) { mutableStateOf(row.transaction.kind) }
-    var date by remember(row.rowNumber) { mutableStateOf(row.transaction.occurredOn) }
+    var date by remember(row.rowNumber) {
+        mutableStateOf(if (row.unreadable) LocalDate.now() else row.transaction.occurredOn)
+    }
     var dateText by remember(row.rowNumber) {
-        mutableStateOf(LedgerDates.format(row.transaction.occurredOn))
+        mutableStateOf(row.displayDateText)
     }
     var description by remember(row.rowNumber) {
         mutableStateOf(row.transaction.description)
@@ -628,13 +640,22 @@ private fun CsvReviewCard(
                 Text("Possible duplicate", color = MaterialTheme.colorScheme.error)
             }
             Text(row.transaction.description, style = MaterialTheme.typography.titleMedium)
-            val prefix = if (row.transaction.kind == TransactionKind.INCOME) "+" else "-"
-            Text(
-                "${LedgerDates.format(row.transaction.occurredOn)} • " +
-                    prefix + InrMoney.format(row.transaction.amountPaise)
-            )
+            if (row.unreadable) {
+                Text(
+                    "Unreadable row: edit the extracted fields before including it.",
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text("Date: ${row.displayDateText.ifBlank { "not readable" }}")
+                Text("Amount: ${row.displayAmountText.ifBlank { "not readable" }}")
+            } else {
+                val prefix = if (row.transaction.kind == TransactionKind.INCOME) "+" else "-"
+                Text("${row.displayDateText} • $prefix${row.displayAmountText}")
+            }
+            row.warning?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+            }
             val aiProposal = row.aiProposal
-            if (row.isAiCheck) {
+            if (row.isAiCheck && !row.unreadable) {
                 Text(
                     "AI - check",
                     color = MaterialTheme.colorScheme.primary,
@@ -665,7 +686,7 @@ private fun CsvReviewCard(
                 selectedId = row.categoryId,
                 onSelected = onCategorySelected,
                 placeholder = if (row.isAiCheck) "AI - check" else "Unsure",
-                enabled = enabled
+                enabled = enabled && !row.unreadable
             )
             if (aiProposal != null) {
                 Text(

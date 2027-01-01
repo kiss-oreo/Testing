@@ -18,7 +18,7 @@ data class CsvImportSaveResult(
     val error: String? = null
 )
 
-/** Persists only explicitly categorized, reviewed CSV rows. */
+/** Persists only explicitly categorized, reviewed statement rows. */
 class CsvImportRepository(private val database: AppDatabase) {
     private val transactionDao = database.transactionDao()
     private val categoryDao = database.categoryDao()
@@ -89,7 +89,7 @@ class CsvImportRepository(private val database: AppDatabase) {
         val invalid = CsvReviewRules.invalidRows(rows)
         if (invalid.isNotEmpty()) {
             return CsvImportSaveResult(
-                error = "Enter a positive amount and description for row(s): ${invalid.joinToString()}"
+                error = "Enter a valid amount, date, and description for row(s): ${invalid.joinToString()}"
             )
         }
         val awaitingAi = CsvCategoryRules.aiConfirmationRows(rows)
@@ -115,6 +115,9 @@ class CsvImportRepository(private val database: AppDatabase) {
                 )
             } else {
                 selected.forEach { row ->
+                    val sourceNote = row.sourceNote?.let { source ->
+                        row.reference?.let { reference -> "$source | UTR: $reference" } ?: source
+                    } ?: "Imported from CSV"
                     transactionDao.insert(
                         TransactionEntity(
                             amountPaise = row.transaction.amountPaise,
@@ -123,7 +126,7 @@ class CsvImportRepository(private val database: AppDatabase) {
                             categoryId = requireNotNull(row.categoryId),
                             description = row.transaction.description,
                             occurredOn = row.transaction.occurredOn,
-                            note = "Imported from CSV"
+                            note = sourceNote
                         )
                     )
                 }

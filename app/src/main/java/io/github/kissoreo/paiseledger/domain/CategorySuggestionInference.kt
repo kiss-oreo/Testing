@@ -53,7 +53,7 @@ class CategorySuggestionInference(
         val failedRows = mutableListOf<Int>()
         val pendingRows = mutableListOf<CsvReviewRow>()
 
-        rows.filter { it.included }.forEach { row ->
+        rows.filter { it.included && !it.unreadable }.forEach { row ->
             // A category already chosen in this review is a manual/confirmed override.
             if (row.categoryId != null) return@forEach
             val deterministic = CategorySuggestionPlanner.deterministicSuggestion(

@@ -69,7 +69,7 @@ class CategoryNameSuggestionInference(
 
         // Existing manual choices and existing AI review markers are preserved.
         val candidates = rows.filter { row ->
-            row.included && row.categoryId == null && !row.isAiCheck
+            row.included && !row.unreadable && row.categoryId == null && !row.isAiCheck
         }
         candidates.forEach { row ->
             val decision = CategoryNamePlanner.decide(row, categories, history, keywordRules)

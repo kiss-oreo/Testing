@@ -11,6 +11,7 @@ import io.github.kissoreo.paiseledger.data.local.LocalModelFileException
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileInspector
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileMetadata
 import io.github.kissoreo.paiseledger.data.local.LocalModelManager
+import io.github.kissoreo.paiseledger.data.local.PdfStatementImporter
 import io.github.kissoreo.paiseledger.data.local.KeywordRuleStore
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
@@ -38,6 +39,8 @@ import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.KeywordCategoryRule
 import io.github.kissoreo.paiseledger.domain.KeywordCategoryRules
 import io.github.kissoreo.paiseledger.domain.KeywordRuleException
+import io.github.kissoreo.paiseledger.domain.PdfImportException
+import io.github.kissoreo.paiseledger.domain.PdfParseException
 import io.github.kissoreo.paiseledger.domain.TextMatcher
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.io.IOException
@@ -101,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val keywordRuleStore = KeywordRuleStore(application)
     private val modelFileInspector = LocalModelFileInspector(application)
     private val modelManager = LocalModelManager(application)
+    private val pdfStatementImporter = PdfStatementImporter(application)
     private val categoryInference = CategorySuggestionInference { prompt, grammar ->
         modelManager.completeCategory(prompt, grammar)
     }
@@ -121,6 +125,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _keywordRules = MutableStateFlow(keywordRuleStore.load())
     private var modelOperation: Job? = null
     private var csvExistingTransactions: List<CsvTransaction> = emptyList()
+    private var csvExistingReferences: Set<String> = emptySet()
 
     val message: StateFlow<String?> = _message.asStateFlow()
     val csvImportState: StateFlow<CsvImportState> = _csvImport.asStateFlow()
@@ -347,18 +352,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _csvImport.value = CsvImportState(isLoading = true)
             try {
                 val parsed = withContext(Dispatchers.IO) { CsvParser.parse(content) }
-                val existing = transactionDao.observeAll().first().map { transaction ->
-                    CsvTransaction(
-                        amountPaise = transaction.amountPaise,
-                        currency = transaction.currency,
-                        kind = transaction.kind,
-                        description = transaction.description,
-                        occurredOn = transaction.occurredOn
-                    )
-                }
+                val (existing, existingReferences) = readExistingCsvTransactions()
                 csvExistingTransactions = existing
+                csvExistingReferences = existingReferences
                 _csvImport.value = CsvImportState(
-                    rows = CsvDuplicates.mark(parsed, existing)
+                    rows = CsvDuplicates.mark(parsed, existing, existingReferences)
                 )
             } catch (error: CsvParseException) {
                 _csvImport.value = CsvImportState(error = error.message ?: "Could not parse CSV.")
@@ -368,6 +366,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    /**
+     * Loads a PDF without retaining its bytes or password in review state. The
+     * CharArray is wiped in finally; the temporary String is also dropped.
+     */
+    fun loadPdf(bytes: ByteArray, password: CharArray? = null) {
+        if (_csvImport.value.isApplyingCategoryNames) {
+            password?.fill('\u0000')
+            bytes.fill(0.toByte())
+            return
+        }
+        viewModelScope.launch {
+            _csvImport.value = CsvImportState(isLoading = true)
+            var temporaryPassword: String? = null
+            try {
+                temporaryPassword = password?.concatToString()
+                val parsed = withContext(Dispatchers.IO) {
+                    pdfStatementImporter.parse(bytes, temporaryPassword)
+                }
+                val (existing, existingReferences) = readExistingCsvTransactions()
+                csvExistingTransactions = existing
+                csvExistingReferences = existingReferences
+                val rows = parsed.reviewRows()
+                _csvImport.value = CsvImportState(
+                    rows = CsvDuplicates.mark(rows, existing, existingReferences),
+                    suggestionMessage = buildString {
+                        append("Review ${rows.size} PDF row(s). Nothing is saved until you confirm.")
+                        if (parsed.unreadableRows.isNotEmpty()) {
+                            append(" ${parsed.unreadableRows.size} unreadable row(s) remain excluded.")
+                        }
+                        if (parsed.balanceWarnings.isNotEmpty()) {
+                            append(" Running-balance warnings need review.")
+                        }
+                        if (parsed.duplicateWarnings.isNotEmpty()) {
+                            append(" Possible duplicate UTR(s) are flagged.")
+                        }
+                    }
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: PdfImportException) {
+                _csvImport.value = CsvImportState(error = error.message ?: "Could not read the PDF.")
+            } catch (error: PdfParseException) {
+                _csvImport.value = CsvImportState(error = error.message ?: "Could not parse the PDF.")
+            } catch (_: Exception) {
+                _csvImport.value = CsvImportState(
+                    error = "Could not read the PDF. Check the file and try again."
+                )
+            } finally {
+                temporaryPassword = null
+                password?.fill('\u0000')
+                bytes.fill(0.toByte())
+            }
+        }
+    }
+
+    private suspend fun readExistingCsvTransactions(): Pair<List<CsvTransaction>, Set<String>> {
+        val entities = transactionDao.observeAll().first()
+        val transactions = entities.map { transaction ->
+            CsvTransaction(
+                amountPaise = transaction.amountPaise,
+                currency = transaction.currency,
+                kind = transaction.kind,
+                description = transaction.description,
+                occurredOn = transaction.occurredOn
+            )
+        }
+        val references = entities.flatMap { transaction ->
+            listOfNotNull(
+                CsvDuplicates.extractUtr(transaction.description),
+                CsvDuplicates.extractUtr(transaction.note)
+            )
+        }.mapNotNull { CsvDuplicates.normalizeUtr(it) }.toSet()
+        return transactions to references
     }
 
     fun setCsvImportError(error: String) {
@@ -455,7 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             val rows = current.rows.map { if (it.rowNumber == rowNumber) edited else it }
             _csvImport.value = current.copy(
-                rows = CsvDuplicates.recheck(rows, csvExistingTransactions),
+                rows = CsvDuplicates.recheck(rows, csvExistingTransactions, csvExistingReferences),
                 error = null,
                 suggestionError = null,
                 suggestionMessage = null,
@@ -521,7 +594,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _csvImport.value = current.copy(
             rows = CsvDuplicates.recheck(
                 current.rows.filterNot { it.rowNumber == rowNumber },
-                csvExistingTransactions
+                csvExistingTransactions,
+                csvExistingReferences
             ),
             error = null,
             categoryNameDraft = null,
@@ -533,6 +607,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCsvImport() {
         if (_csvImport.value.isApplyingCategoryNames) return
         csvExistingTransactions = emptyList()
+        csvExistingReferences = emptySet()
         _csvImport.value = CsvImportState()
     }
 
@@ -554,6 +629,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 } else {
                     csvExistingTransactions = emptyList()
+                    csvExistingReferences = emptySet()
                     _csvImport.value = CsvImportState()
                     _message.value = "Imported ${result.insertedCount} transaction(s)."
                 }
@@ -755,7 +831,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val modelAvailable = model.isReady
-        val rows = review.rows.filter { it.included }
+        val rows = review.rows.filter { it.included && !it.unreadable }
         if (rows.isEmpty()) {
             _csvImport.update {
                 it.copy(suggestionError = "Select at least one row to suggest categories.")
@@ -865,7 +941,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val rows = review.rows.filter {
-            it.included && it.categoryId == null && !it.isAiCheck
+            it.included && !it.unreadable && it.categoryId == null && !it.isAiCheck
         }
         if (rows.isEmpty()) {
             _csvImport.update {

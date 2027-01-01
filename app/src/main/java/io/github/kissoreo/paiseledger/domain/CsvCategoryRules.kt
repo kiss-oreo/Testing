@@ -19,7 +19,7 @@ object CsvCategoryRules {
     fun applyToSelected(rows: List<CsvReviewRow>, categoryId: Long): List<CsvReviewRow> {
         require(categoryId > 0) { "Category ID must be positive" }
         return rows.map { row ->
-            if (row.included) {
+            if (row.included && !row.unreadable) {
                 row.copy(categoryId = categoryId, aiProposal = null, aiCheck = false)
             } else {
                 row
@@ -30,7 +30,7 @@ object CsvCategoryRules {
     /** Only confirmed/manual/rule-reviewed choices may become future history. */
     fun confirmedHistory(rows: List<CsvReviewRow>): List<CategoryHistory> = rows.mapNotNull { row ->
         val categoryId = row.categoryId
-        if (categoryId != null && !row.isAiCheck) {
+        if (categoryId != null && !row.isAiCheck && !row.unreadable) {
             CategoryHistory(row.transaction.description, categoryId)
         } else {
             null
@@ -40,7 +40,7 @@ object CsvCategoryRules {
     /** Accepts a valid AI proposal as one explicit review action. */
     fun acceptAiProposal(rows: List<CsvReviewRow>, rowNumber: Int): List<CsvReviewRow> =
         rows.map { row ->
-            if (row.rowNumber != rowNumber) {
+            if (row.rowNumber != rowNumber || row.unreadable) {
                 row
             } else {
                 val proposal = row.aiProposal
@@ -53,14 +53,14 @@ object CsvCategoryRules {
         }
 
     fun needsAiConfirmation(row: CsvReviewRow): Boolean =
-        row.included && row.aiProposal != null
+        row.included && !row.unreadable && row.aiProposal != null
 
     fun aiConfirmationRows(rows: List<CsvReviewRow>): List<Int> =
         rows.filter(::needsAiConfirmation).map { it.rowNumber }
 
     fun needsCategory(row: CsvReviewRow): Boolean {
         val categoryId = row.categoryId
-        return row.included && (categoryId == null || categoryId <= 0)
+        return row.included && !row.unreadable && (categoryId == null || categoryId <= 0)
     }
 
     /** Included rows with no usable category, identified by their CSV row number. */

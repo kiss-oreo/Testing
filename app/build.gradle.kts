@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.kissoreo.paiseledger"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "0.1.12-stage-4-category-names"
+        versionCode = 14
+        versionName = "0.1.13-stage-5-pdf-import"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += "arm64-v8a"
@@ -113,6 +113,7 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     implementation("dev.ffmpegkit-maintained:llama-android:0.1.1")
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
