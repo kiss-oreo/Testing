@@ -293,7 +293,7 @@ fun CsvImportScreen(
             }
             item {
                 Text(
-                    "Name suggestions propose new or existing names for review. Tick, rename, merge, or remove them before creating anything. Keyword rules run first; AI is used only for leftover rows."
+                    "Name suggestions propose new or existing names for review. Tick, rename, merge, or remove them before creating anything. History, similar review, and built-in words precede AI; similar always needs acceptance."
                 )
             }
 

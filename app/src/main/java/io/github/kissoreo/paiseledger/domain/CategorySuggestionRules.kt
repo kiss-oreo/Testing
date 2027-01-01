@@ -15,7 +15,9 @@ enum class CategoryMatchReason(val label: String) {
     HISTORY("history"),
     SIMILAR("similar"),
     WORD("word"),
-    AI_CHECK("AI - check")
+    AI_CHECK("AI - check");
+
+    override fun toString(): String = label
 }
 
 /**
@@ -70,7 +72,7 @@ object CategorySuggestionRules {
     fun prompt(row: CsvReviewRow, categories: List<CategoryChoice>): String {
         require(!row.unreadable) { "Unreadable rows must be reviewed before AI use" }
         validateCategories(categories)
-        val description = row.transaction.description
+        val description = StatementReferenceRules.removeReferences(row.transaction.description)
             .replace('\r', ' ')
             .replace('\n', ' ')
             .trim()

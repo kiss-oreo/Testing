@@ -185,6 +185,30 @@ class BestMatchSyntheticShopTest {
     }
 
     @Test
+    fun `different numeric and one letter shop suffixes are not similar`() {
+        assertFalse(ShopNameMatcher.similar("Zqx Shop 1", "Zqx Shop 2"))
+        assertFalse(ShopNameMatcher.similar("Zqx Shop A", "Zqx Shop B"))
+    }
+
+    @Test
+    fun `AI prompts keep references out of narration`() {
+        val original = row(
+            1,
+            "Paid to Zqx Shop | Transaction ID: T000123 | UTR: FAKE-UTR-123456"
+        )
+
+        val categoryPrompt = CategorySuggestionRules.prompt(original, categories)
+        val namePrompt = CategoryNameSuggestionRules.prompt(original, categories.map { it.name })
+
+        assertTrue(categoryPrompt.contains("Zqx Shop"))
+        assertTrue(namePrompt.contains("Zqx Shop"))
+        assertFalse(categoryPrompt.contains("T000123"))
+        assertFalse(categoryPrompt.contains("FAKE-UTR-123456"))
+        assertFalse(namePrompt.contains("T000123"))
+        assertFalse(namePrompt.contains("FAKE-UTR-123456"))
+    }
+
+    @Test
     fun `unsupported invented shop cannot be pushed to Food by AI`() = runTest {
         val inference = CategorySuggestionInference { _, _ -> "Food" }
         val original = row(1, "Paid to Zqx Shop")

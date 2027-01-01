@@ -37,9 +37,7 @@ object MerchantCategoryCatalog {
         Entry("Electronics", listOf("Croma", "Vijay Sales", "Reliance Digital")),
         Entry("Clothing", listOf("Westside", "Central", "Libas", "W for Woman")),
         Entry("Jewellery", listOf("Tanishq", "Kalyan Jewellers", "Malabar Gold")),
-        Entry("Education", listOf("Byju's", "Unacademy", "Coursera")),
-        Entry("Rent", listOf("rent payment", "house rent")),
-        Entry("Salary", listOf("salary credit", "salary payment"))
+        Entry("Education", listOf("Byju's", "Unacademy", "Coursera"))
     )
 
     fun match(description: String): MerchantCategoryMatch? {

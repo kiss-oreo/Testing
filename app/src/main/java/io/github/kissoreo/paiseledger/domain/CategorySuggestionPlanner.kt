@@ -130,7 +130,19 @@ object CategorySuggestionPlanner {
             .map { CategoryNameRules.normalizeName(it) ?: it }
             .distinctBy { CategoryNameRules.key(it) }
         if (names.size == 1) {
-            return missingCategory(row, names.single(), reason)
+            val existing = CategoryNameRules.existingMatches(names.single(), categories).filter {
+                !it.name.equals("Unsure", ignoreCase = true)
+            }
+            return when {
+                existing.size == 1 -> CategorySuggestion(
+                    row.rowNumber,
+                    existing.single().id,
+                    origin = CategorySuggestionOrigin.RULE,
+                    matchReason = reason
+                )
+                existing.size > 1 -> unsure(row, reason)
+                else -> missingCategory(row, names.single(), reason)
+            }
         }
         return unsure(row, reason)
     }

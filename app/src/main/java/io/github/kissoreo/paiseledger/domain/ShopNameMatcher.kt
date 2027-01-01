@@ -52,6 +52,15 @@ object ShopNameMatcher {
         val firstNumbers = firstTokens.filter { token -> token.any { it.isDigit() } }
         val secondNumbers = secondTokens.filter { token -> token.any { it.isDigit() } }
         if (firstNumbers != secondNumbers) return false
+        if (firstTokens.size == secondTokens.size) {
+            val changed = firstTokens.indices.filter {
+                !TextMatcher.tokensEquivalent(firstTokens[it], secondTokens[it])
+            }
+            if (changed.size == 1) {
+                val index = changed.single()
+                if (firstTokens[index].length == 1 || secondTokens[index].length == 1) return false
+            }
+        }
         if (firstKey.none { it.isLetter() } || secondKey.none { it.isLetter() }) return false
         if (minOf(firstKey.length, secondKey.length) < 4) return false
         val allowedEdits = if (maxOf(firstKey.length, secondKey.length) >= 12) 2 else 1
