@@ -35,6 +35,7 @@ class KeywordRuleStoreTest {
                 loaded.single { it.categoryName == "Salary" }.requiredKind
             )
             assertTrue(loaded.any { it.categoryName == "Fuel" })
+            assertTrue(loaded.any { it.categoryName == "Bank Charges" })
         } finally {
             preferences.edit().clear().commit()
         }

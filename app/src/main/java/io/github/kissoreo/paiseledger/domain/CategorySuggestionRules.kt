@@ -72,7 +72,7 @@ object CategorySuggestionRules {
     fun prompt(row: CsvReviewRow, categories: List<CategoryChoice>): String {
         require(!row.unreadable) { "Unreadable rows must be reviewed before AI use" }
         validateCategories(categories)
-        val description = StatementReferenceRules.removeReferences(row.transaction.description)
+        val description = StatementReferenceRules.categoryNarration(row.transaction.description)
             .replace('\r', ' ')
             .replace('\n', ' ')
             .trim()

@@ -175,7 +175,7 @@ class CategorySuggestionInference(
     ): Boolean {
         val categoryId = suggestion.categoryId ?: return false
         val category = categories.firstOrNull { it.id == categoryId } ?: return false
-        val narration = StatementReferenceRules.removeReferences(row.transaction.description)
+        val narration = StatementReferenceRules.categoryNarration(row.transaction.description)
         if (TextMatcher.containsWords(narration, category.name)) return true
         return keywordRules.any { rule ->
             (rule.requiredKind == null || rule.requiredKind == row.transaction.kind) &&

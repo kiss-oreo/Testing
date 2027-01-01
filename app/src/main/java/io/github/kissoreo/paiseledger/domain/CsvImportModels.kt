@@ -169,7 +169,9 @@ data class CsvImportState(
     val categoryNameMessage: String? = null,
     /** Counts from the complete source, including every PDF page. */
     val rowsFound: Int? = null,
+    val rowsRead: Int? = null,
     val rowsUnreadable: Int? = null,
+    val balanceCheckMessage: String? = null,
     val sameShopCategoryDraft: SameShopCategoryDraft? = null,
     /** Explicit row list shown before accepting every pending guess. */
     val acceptAllDraft: CategoryAcceptAllDraft? = null

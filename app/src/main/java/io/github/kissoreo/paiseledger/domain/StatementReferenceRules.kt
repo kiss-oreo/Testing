@@ -65,9 +65,20 @@ object StatementReferenceRules {
             .trim(' ', '|', '•', ':', '-')
     }
 
+    /** Safe payee/remark evidence for deterministic matching and AI prompts. */
+    fun categoryNarration(description: String): String {
+        val clean = removeReferences(description)
+        return if (UpiNarrationRules.parse(clean) != null) {
+            UpiNarrationRules.clean(clean)
+        } else {
+            clean
+        }
+    }
+
     /** Returns the merchant portion of an explicit PhonePe/shop narration. */
     fun shopName(description: String): String? {
         val clean = removeReferences(description)
+        UpiNarrationRules.parse(clean)?.payee?.let { return it }
         val prefix = shopPrefix.find(clean)
         val remainder = if (prefix != null) {
             clean.substring(prefix.range.last + 1)

@@ -58,6 +58,34 @@ class PdfStatementImporterTest {
         })
     }
 
+    @Test
+    fun `made up Axis PDF handles merged numbers and last line date`() {
+        val result = importer.parse(madeUpAxisPdf())
+
+        assertEquals(1, result.transactions.size)
+        assertEquals(0, result.unreadableRows.size)
+        assertEquals(1, result.rowsFound)
+        assertEquals(1, result.rowsRead)
+        assertEquals(1_019L, result.transactions.single().amountPaise)
+        assertTrue(result.transactions.single().description.contains("Fake merchant"))
+        assertTrue(result.transactions.single().description.contains("remark"))
+        assertFalse(result.transactions.single().description.contains("1595"))
+        assertEquals(true, result.reconciliation?.matches)
+    }
+
+    @Test
+    fun `made up Canara PDF excludes client and balance metadata`() {
+        val result = importer.parse(madeUpCanaraMetadataPdf())
+
+        assertEquals(1, result.transactions.size)
+        assertEquals(0, result.unreadableRows.size)
+        assertEquals(1, result.rowsFound)
+        assertEquals(1, result.rowsRead)
+        assertEquals(0, result.rowsUnreadable)
+        assertEquals(true, result.reconciliation?.matches)
+        assertTrue(result.reviewRows().none { it.unreadable })
+    }
+
     /** Synthetic PDF content only; no real statement, name, reference, or password. */
     private fun madeUpCanaraPdf(password: String? = null): ByteArray {
         val document = PDDocument()
@@ -98,6 +126,72 @@ class PdfStatementImporterTest {
                     StandardProtectionPolicy("fake-owner", password, AccessPermission())
                 )
             }
+            val output = ByteArrayOutputStream()
+            document.save(output)
+            return output.toByteArray()
+        } finally {
+            document.close()
+        }
+    }
+
+    private fun madeUpAxisPdf(): ByteArray = madeUpPositionedPdf(
+        Triple("Tran Date", 20f, 740f),
+        Triple("Chq No", 90f, 740f),
+        Triple("Particulars", 160f, 740f),
+        Triple("Debit", 300f, 740f),
+        Triple("Credit", 380f, 740f),
+        Triple("Balance", 450f, 740f),
+        Triple("Init. Br.", 520f, 740f),
+        Triple("15-01-2026", 20f, 700f),
+        Triple("Opening Balance", 160f, 700f),
+        Triple(".00", 450f, 700f),
+        Triple("Fake merchant", 160f, 660f),
+        Triple("remark line one", 160f, 645f),
+        Triple("16-01-2026", 20f, 630f),
+        Triple("12345", 90f, 630f),
+        Triple("remark line two", 160f, 630f),
+        Triple("10.19 10.19 1595", 380f, 630f),
+        Triple("Closing Balance", 160f, 600f),
+        Triple("10.19", 450f, 600f)
+    )
+
+    private fun madeUpCanaraMetadataPdf(): ByteArray = madeUpPositionedPdf(
+        Triple("Date", 20f, 740f),
+        Triple("Particulars", 100f, 740f),
+        Triple("Deposits", 300f, 740f),
+        Triple("Withdrawals", 400f, 740f),
+        Triple("Balance", 500f, 740f),
+        Triple("Client: Fake Client", 100f, 700f),
+        Triple("Phone: 9876543210", 100f, 685f),
+        Triple("IFSC: FAKE0001234", 100f, 670f),
+        Triple("15-01-2026", 20f, 650f),
+        Triple("Opening Balance", 100f, 650f),
+        Triple(".00", 500f, 650f),
+        Triple("16-01-2026", 20f, 620f),
+        Triple("Fake deposit", 100f, 620f),
+        Triple("10.00", 300f, 620f),
+        Triple("10.00", 500f, 620f),
+        Triple("Closing Balance", 100f, 590f),
+        Triple("10.00", 500f, 590f),
+        Triple("Account No: FAKE123", 100f, 570f),
+        Triple("Phone: 9876543210", 100f, 555f)
+    )
+
+    private fun madeUpPositionedPdf(vararg items: Triple<String, Float, Float>): ByteArray {
+        val document = PDDocument()
+        try {
+            val page = PDPage(PDRectangle(792f, 612f))
+            document.addPage(page)
+            val stream = PDPageContentStream(document, page)
+            val font = PDType1Font.HELVETICA
+            items.forEach { (value, x, y) ->
+                stream.beginText()
+                stream.setFont(font, 10f)
+                stream.newLineAtOffset(x, y)
+                stream.showText(value)
+                stream.endText()
+            }
+            stream.close()
             val output = ByteArrayOutputStream()
             document.save(output)
             return output.toByteArray()

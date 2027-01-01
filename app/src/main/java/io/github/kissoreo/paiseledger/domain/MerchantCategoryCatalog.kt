@@ -41,7 +41,7 @@ object MerchantCategoryCatalog {
     )
 
     fun match(description: String): MerchantCategoryMatch? {
-        val narration = StatementReferenceRules.removeReferences(description)
+        val narration = StatementReferenceRules.categoryNarration(description)
         val matches = entries.flatMap { entry ->
             entry.words.mapNotNull { word ->
                 if (TextMatcher.containsWords(narration, word)) {

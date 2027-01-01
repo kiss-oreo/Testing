@@ -44,6 +44,6 @@ class KeywordRuleStore(context: Context) {
         const val PREFERENCES_NAME = "keyword_category_rules"
         const val RULES_KEY = "rules_text"
         const val DEFAULTS_VERSION_KEY = "defaults_version"
-        const val DEFAULTS_VERSION = 2
+        const val DEFAULTS_VERSION = 3
     }
 }

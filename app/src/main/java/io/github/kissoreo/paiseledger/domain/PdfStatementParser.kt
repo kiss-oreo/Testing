@@ -38,12 +38,37 @@ data class PdfUnreadableRow(
     val kind: TransactionKind = TransactionKind.EXPENSE
 )
 
+data class PdfBalanceCheck(
+    val openingBalancePaise: Long?,
+    val creditsPaise: Long?,
+    val debitsPaise: Long?,
+    val closingBalancePaise: Long?,
+    val expectedClosingPaise: Long?,
+    /** Null means the statement does not contain enough readable evidence. */
+    val matches: Boolean?,
+    val reason: String? = null
+) {
+    fun displayText(): String {
+        fun amount(value: Long?): String = value?.let(InrMoney::format) ?: "unreadable"
+        val outcome = when (matches) {
+            true -> "YES"
+            false -> "NO"
+            null -> "NOT VERIFIABLE"
+        }
+        val detail = reason?.let { " ($it)" }.orEmpty()
+        return "Balance check: ${amount(openingBalancePaise)} + ${amount(creditsPaise)} - " +
+            "${amount(debitsPaise)} = ${amount(expectedClosingPaise)}; closing " +
+            "${amount(closingBalancePaise)} — $outcome$detail"
+    }
+}
+
 data class PdfStatementResult(
     val bank: PdfBank,
     val transactions: List<PdfImportTransaction>,
     val unreadableRows: List<PdfUnreadableRow>,
     val balanceWarnings: List<String> = emptyList(),
-    val duplicateWarnings: List<String> = emptyList()
+    val duplicateWarnings: List<String> = emptyList(),
+    val reconciliation: PdfBalanceCheck? = null
 ) {
     /** Every candidate transaction row is either readable or explicitly unreadable. */
     val rowsFound: Int
@@ -51,6 +76,9 @@ data class PdfStatementResult(
 
     val rowsUnreadable: Int
         get() = unreadableRows.size
+
+    val rowsRead: Int
+        get() = transactions.size
 
     /** Builds review-only rows. Parsing never writes to the database. */
     fun reviewRows(): List<CsvReviewRow> {
@@ -139,7 +167,7 @@ object PdfStatementParser {
         if (lines.isEmpty()) throw PdfParseException("The PDF contains no readable text rows.")
         return when (selectedBank) {
             PdfBank.PHONEPE -> parsePhonePe(lines)
-            PdfBank.CANARA, PdfBank.AXIS -> parseTable(lines, selectedBank)
+            PdfBank.CANARA, PdfBank.AXIS -> PdfTableParser.parse(lines, selectedBank)
         }
     }
 
@@ -761,12 +789,13 @@ object PdfStatementParser {
 
     // --------------------------- shared final checks ---------------------------
 
-    private fun finishResult(
+    internal fun finishResult(
         bank: PdfBank,
         transactions: List<PdfImportTransaction>,
         unreadable: List<PdfUnreadableRow>,
         checkBalances: Boolean,
-        initialBalancePaise: Long? = null
+        initialBalancePaise: Long? = null,
+        reconciliation: PdfBalanceCheck? = null
     ): PdfStatementResult {
         var checked = transactions.sortedBy { it.order }
         val balanceWarnings = if (checkBalances) {
@@ -801,7 +830,8 @@ object PdfStatementParser {
             transactions = checked,
             unreadableRows = unreadable.sortedBy { it.order },
             balanceWarnings = balanceWarnings,
-            duplicateWarnings = duplicateWarnings.distinct()
+            duplicateWarnings = duplicateWarnings.distinct(),
+            reconciliation = reconciliation
         )
     }
 

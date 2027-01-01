@@ -173,10 +173,14 @@ fun CsvImportScreen(
             item {
                 Text(
                     "Rows found: ${state.rowsFound ?: state.rows.size} • " +
+                        "Read: ${state.rowsRead ?: (state.rows.size - unreadableCount)} • " +
                         "Unreadable: ${state.rowsUnreadable ?: unreadableCount}\n" +
                         "Review ${state.rows.size} rows; $includedCount selected",
                     style = MaterialTheme.typography.titleMedium
                 )
+            }
+            state.balanceCheckMessage?.let { message ->
+                item { Text(message, style = MaterialTheme.typography.bodySmall) }
             }
             item { Text("Duplicate flags are warnings, not automatic deletions.") }
             if (missingCategoryRows.isNotEmpty()) {

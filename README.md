@@ -7,6 +7,27 @@ local-AI category suggestions, and explicitly reviewed category-name suggestions
 are implemented; phone verification and PR review are still pending. Encrypted
 backup and app lock remain separate later stages.
 
+## Roadmap (later stages, not in PR #5)
+
+These items are planned separately and are not implemented in PR #5:
+
+1. **QR pay:** Scan a UPI QR offline, enter amount, remark and category, then open
+   GPay, PhonePe or another UPI app. Save the entry as **Pending**; mark it **Paid**
+   only if the user confirms. Never store the UPI PIN. Match the entry with later
+   statement imports to avoid duplicates. Test early whether payment apps accept
+   this handoff.
+2. **Accounts and cards:** Support several bank accounts, cards and cash, each
+   shown as a card with its own transactions. Imports choose an account. Transfers
+   between my accounts don't count as income or expense. Existing entries move to
+   a default account without data loss.
+3. **Privacy:** PIN or fingerprint lock, auto-lock, hide amounts and details with
+   one tap, and block screenshots and recent-app previews.
+4. **Home screen widget:** One tap opens the QR scanner after unlock. It shows no
+   balances or transactions.
+
+Encrypted backup/restore remains in the goal. All roadmap work must use only
+libraries with permissive licences that need no `INTERNET` permission.
+
 ## Privacy and data rules
 
 - No `INTERNET` permission, analytics, ads, accounts, or network calls.

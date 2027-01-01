@@ -3,19 +3,26 @@
 Use only invented statements, names, account numbers, transaction IDs, UTRs, and
 passwords. Do not use a real bank statement or a real password. The CI unit tests
 use synthetic positioned glyphs; this checklist is for the APK and has not been
-run on a device yet. The current best-match build is versionCode 16.
+run on a device yet. The current PDF-fix build is versionCode 17.
 
 1. Install the CI-produced debug APK. Confirm the app still has no INTERNET
    permission and that airplane mode does not prevent PDF review.
 2. Canara: import a fake two-page statement with the columns
    `Date | Particulars | Deposits | Withdrawals | Balance`. Include an opening
    balance row, a deposit before a withdrawal, Indian-grouped amounts, a
-   multiline `Chq:` narration, and a negative running balance. Confirm the
-   opening row is absent and the running balances reconcile.
+   multiline `Chq:` narration, and a negative running balance. Include client,
+   phone/IFSC, opening, and closing balance rows; confirm they are not counted
+   as transactions or unreadable rows and are used only for reconciliation.
+   Confirm the opening row is absent and opening + credits - debits = closing.
 3. Axis: import a fake statement with
    `Tran Date | Chq No | Particulars | Debit | Credit | Balance | Init. Br.`.
    Include numeric cheque numbers and both debit and credit rows. Confirm the
    cheque number is not mistaken for an amount and directions are correct.
+   Include a merged `10.19 10.19 1595` credit/balance/branch cell, right-aligned
+   numbers, a two-line description with the date on the LAST line, and an opening
+   `.00`. Confirm all rows are read, the description stays together, branch text
+   is not an amount, and the review shows rows found/read/unreadable plus the
+   opening + credits - debits = closing result.
 4. PhonePe: import fake blocks dated like `Jan 16, 2026`, with `Paid to` and
    `Received from`, `DEBIT`/`CREDIT`, ₹ amounts, Transaction ID, and UTR. Use
    `Transaction ID T000123`, `Transaction ID. T000456`, `Transaction ID: T000789`,

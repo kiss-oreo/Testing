@@ -30,7 +30,9 @@ data class PdfTextCell(
 data class PdfTextLine(
     val page: Int,
     val y: Float,
-    val cells: List<PdfTextCell>
+    val cells: List<PdfTextCell>,
+    /** Original glyph geometry lets table parsers split merged numeric cells. */
+    val glyphs: List<PdfGlyph> = emptyList()
 ) {
     val text: String
         get() = cells.joinToString(" ") { it.text }
@@ -82,7 +84,8 @@ object PdfTextLayout {
             PdfTextLine(
                 page = group.first().page,
                 y = group.sumOf { it.glyph.y.toDouble() }.toFloat() / group.size,
-                cells = cells
+                cells = cells,
+                glyphs = glyphs.map { it.glyph }
             )
         }.filter { it.cells.isNotEmpty() }
             .sortedWith(compareBy<PdfTextLine> { it.page }.thenBy { it.y })

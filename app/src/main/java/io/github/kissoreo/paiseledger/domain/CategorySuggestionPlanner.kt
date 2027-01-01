@@ -22,7 +22,7 @@ object CategorySuggestionPlanner {
         keywordRules: List<KeywordCategoryRule> = KeywordCategoryRules.defaults
     ): CategorySuggestion? {
         if (row.unreadable || row.transaction.description.isBlank()) return null
-        val description = row.transaction.description
+        val description = StatementReferenceRules.categoryNarration(row.transaction.description)
         val validIds = categories.map { it.id }.toSet()
 
         // A saved/confirmed choice for the same shop is strongest. Persistent
@@ -82,7 +82,7 @@ object CategorySuggestionPlanner {
         }
 
         // A complete existing category name remains a deterministic word rule.
-        val narration = StatementReferenceRules.removeReferences(description)
+        val narration = description
         val categoryIds = categoryNameCandidates(narration, categories)
         if (categoryIds.isNotEmpty()) {
             return decision(row, categoryIds.toList(), validIds, CategoryMatchReason.WORD)

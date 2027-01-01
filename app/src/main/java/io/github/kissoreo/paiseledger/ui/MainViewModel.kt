@@ -365,6 +365,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _csvImport.value = CsvImportState(
                     rows = CsvDuplicates.mark(parsed, existing, existingReferences),
                     rowsFound = parsed.size,
+                    rowsRead = parsed.count { !it.unreadable },
                     rowsUnreadable = parsed.count { it.unreadable }
                 )
                 // Best-match drafts are prepared immediately after a successful
@@ -405,13 +406,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _csvImport.value = CsvImportState(
                     rows = CsvDuplicates.mark(rows, existing, existingReferences),
                     rowsFound = parsed.rowsFound,
+                    rowsRead = parsed.rowsRead,
                     rowsUnreadable = parsed.rowsUnreadable,
+                    balanceCheckMessage = parsed.reconciliation?.displayText()
+                        ?: "Balance check: not available for this statement.",
                     suggestionMessage = buildString {
-                        append("Rows found across all pages: ${parsed.rowsFound}; unreadable: ${parsed.rowsUnreadable}. ")
+                        append("Rows found across all pages: ${parsed.rowsFound}; read: ${parsed.rowsRead}; unreadable: ${parsed.rowsUnreadable}. ")
                         append("Review ${rows.size} PDF row(s). Nothing is saved until you confirm.")
                         if (parsed.unreadableRows.isNotEmpty()) {
                             append(" Unreadable rows remain excluded until reviewed.")
                         }
+                        parsed.reconciliation?.let { append(" ${it.displayText()}") }
                         if (parsed.balanceWarnings.isNotEmpty()) {
                             append(" Running-balance warnings need review.")
                         }
