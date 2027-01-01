@@ -109,20 +109,24 @@ object PdfTextLayout {
             val glyphEnd = glyph.x + max(glyph.width, 1f)
             if (text.isNotEmpty() && glyph.x - endX >= columnGap) {
                 finish()
+                // The glyph that crossed the column gap starts the new cell;
+                // it must not be discarded along with the previous cell.
                 startX = glyph.x
                 endX = glyphEnd
-            } else {
-                if (text.isEmpty()) startX = glyph.x
-                val spaceGap = max(1.5f, height * 0.18f)
-                if (text.isNotEmpty() && glyph.x - endX >= spaceGap) text.append(' ')
+                height = glyph.height
                 text.append(glyph.text)
-                endX = max(endX, glyphEnd)
-            }
-            height = max(height, glyph.height)
-            if (result.isNotEmpty() && text.isEmpty()) {
-                // The next glyph starts a new cell; retain its geometry.
-                startX = glyph.x
-                endX = glyphEnd
+            } else {
+                if (text.isEmpty()) {
+                    startX = glyph.x
+                    endX = glyphEnd
+                    height = glyph.height
+                } else {
+                    val spaceGap = max(1.5f, height * 0.18f)
+                    if (glyph.x - endX >= spaceGap) text.append(' ')
+                    endX = max(endX, glyphEnd)
+                    height = max(height, glyph.height)
+                }
+                text.append(glyph.text)
             }
         }
         finish()
