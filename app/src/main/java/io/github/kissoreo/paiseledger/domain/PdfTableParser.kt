@@ -413,7 +413,7 @@ internal object PdfTableParser {
         entriesByCell.forEach { (cellIndex, entries) ->
             if (entries.size !in 2..3) return@forEach
             val indices = entries.map { it.first }
-            if (indices != (indices.first..indices.last).toList()) return@forEach
+            if (indices != (indices.first()..indices.last()).toList()) return@forEach
             val cell = cells.getOrNull(cellIndex) ?: return@forEach
             val balanceAnchor = layout.anchor(Column.BALANCE) ?: return@forEach
             val contentEnd = max(cell.endX, tokens[indices.last()].endX)
