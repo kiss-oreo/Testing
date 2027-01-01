@@ -60,7 +60,7 @@ class AppDatabaseMigrationTest {
                 assertEquals(0, budgets.size)
                 assertEquals(
                     0,
-                    database.shopCorrectionDao().getAll().size
+                    runBlocking { database.shopCorrectionDao().getAll().size }
                 )
                 assertEquals(
                     4,
