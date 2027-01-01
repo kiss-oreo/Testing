@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -37,6 +38,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
+import io.github.kissoreo.paiseledger.domain.CategoryChoice
+import io.github.kissoreo.paiseledger.domain.CategoryNameDraft
+import io.github.kissoreo.paiseledger.domain.CategoryNameRules
+import io.github.kissoreo.paiseledger.domain.CategorySuggestionOrigin
 import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
@@ -57,6 +62,13 @@ fun CsvImportScreen(
     modelReady: Boolean,
     onPickFile: () -> Unit,
     onSuggestCategories: () -> Unit,
+    onSuggestCategoryNames: () -> Unit,
+    onUpdateCategoryName: (String, String) -> Unit,
+    onToggleCategoryName: (String) -> Unit,
+    onMergeCategoryNames: (String, String) -> Unit,
+    onRemoveCategoryName: (String) -> Unit,
+    onConfirmCategoryNames: () -> Unit,
+    onCancelCategoryNames: () -> Unit,
     onToggle: (Int, Boolean) -> Unit,
     onEdit: CsvReviewEditHandler,
     onRemove: (Int) -> Unit,
@@ -96,13 +108,16 @@ fun CsvImportScreen(
         item {
             Button(
                 onClick = onPickFile,
-                enabled = !state.isLoading && !state.isSaving && !state.isSuggesting,
+                enabled = !state.isLoading && !state.isSaving && !state.isSuggesting &&
+                    !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another file")
             }
         }
-        if (state.isLoading || state.isSaving || state.isSuggesting) {
+        if (state.isLoading || state.isSaving || state.isSuggesting ||
+            state.isApplyingCategoryNames
+        ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
@@ -110,7 +125,8 @@ fun CsvImportScreen(
                     Text(
                         when {
                             state.isSaving -> "Saving reviewed rows…"
-                            state.isSuggesting -> "Suggesting categories on device…"
+                            state.isApplyingCategoryNames -> "Confirming category names…"
+                            state.isSuggesting -> "Suggesting category names on device…"
                             else -> "Reading CSV…"
                         }
                     )
@@ -125,6 +141,14 @@ fun CsvImportScreen(
             item { Text(it, color = MaterialTheme.colorScheme.error) }
         }
         state.suggestionMessage?.let {
+            item { Text(it, color = MaterialTheme.colorScheme.primary) }
+        }
+        state.categoryNameError?.let {
+            if (state.categoryNameDraft == null) {
+                item { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        }
+        state.categoryNameMessage?.let {
             item { Text(it, color = MaterialTheme.colorScheme.primary) }
         }
 
@@ -164,7 +188,7 @@ fun CsvImportScreen(
                 CsvReviewCard(
                     row = row,
                     categories = categories,
-                    enabled = !state.isSaving && !state.isSuggesting,
+                    enabled = !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     onToggle = { onToggle(row.rowNumber, it) },
                     onEdit = { editingRow = row },
                     onRemove = { onRemove(row.rowNumber) },
@@ -184,7 +208,7 @@ fun CsvImportScreen(
                     selectedId = applyCategoryId,
                     onSelected = { applyCategoryId = it },
                     placeholder = "Choose category for all selected rows",
-                    enabled = !state.isSaving && !state.isSuggesting,
+                    enabled = !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     allowUnsure = false
                 )
             }
@@ -195,7 +219,7 @@ fun CsvImportScreen(
                         if (categoryId != null) onApplyCategoryToSelected(categoryId)
                     },
                     enabled = applyCategoryId != null && includedCount > 0 &&
-                        !state.isSaving && !state.isSuggesting,
+                        !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Apply to all selected rows")
@@ -211,11 +235,27 @@ fun CsvImportScreen(
                 Button(
                     onClick = onSuggestCategories,
                     enabled = includedCount > 0 &&
-                        !state.isSaving && !state.isSuggesting,
+                        !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Suggest categories")
                 }
+            }
+            item {
+                Button(
+                    onClick = onSuggestCategoryNames,
+                    enabled = includedCount > 0 &&
+                        !state.isSaving && !state.isSuggesting &&
+                        !state.isApplyingCategoryNames && state.categoryNameDraft == null,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Suggest category names")
+                }
+            }
+            item {
+                Text(
+                    "Name suggestions propose new or existing names for review. Tick, rename, merge, or remove them before creating anything. Keyword rules run first; AI is used only for leftover rows."
+                )
             }
             item {
                 Text(
@@ -241,7 +281,7 @@ fun CsvImportScreen(
                         newCategoryError = null
                     },
                     label = { Text("New category") },
-                    enabled = !state.isSaving && !state.isSuggesting,
+                    enabled = !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -262,7 +302,7 @@ fun CsvImportScreen(
                             newCategoryError = null
                         }
                     },
-                    enabled = !state.isSaving && !state.isSuggesting,
+                    enabled = !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Add category")
@@ -273,14 +313,14 @@ fun CsvImportScreen(
                     onClick = onSave,
                     enabled = includedCount > 0 && missingCategoryRows.isEmpty() &&
                         aiConfirmationRows.isEmpty() && invalidRows.isEmpty() &&
-                        !state.isSaving && !state.isSuggesting,
+                        !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save $includedCount reviewed row${if (includedCount == 1) "" else "s"}")
                 }
             }
             item {
-                TextButton(onClick = onClear, enabled = !state.isSaving && !state.isSuggesting) {
+                TextButton(onClick = onClear, enabled = !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null) {
                     Text("Clear review")
                 }
             }
@@ -305,6 +345,139 @@ fun CsvImportScreen(
             onSave = onEdit
         )
     }
+
+    state.categoryNameDraft?.let { draft ->
+        CategoryNameDraftDialog(
+            draft = draft,
+            categories = categories,
+            enabled = !state.isApplyingCategoryNames && !state.isSaving,
+            error = state.categoryNameError,
+            onToggle = onToggleCategoryName,
+            onRename = onUpdateCategoryName,
+            onMerge = onMergeCategoryNames,
+            onRemove = onRemoveCategoryName,
+            onConfirm = onConfirmCategoryNames,
+            onCancel = onCancelCategoryNames
+        )
+    }
+}
+
+@Composable
+private fun CategoryNameDraftDialog(
+    draft: CategoryNameDraft,
+    categories: List<CategoryEntity>,
+    enabled: Boolean,
+    error: String?,
+    onToggle: (String) -> Unit,
+    onRename: (String, String) -> Unit,
+    onMerge: (String, String) -> Unit,
+    onRemove: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    var mergeMenuFor by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Review category names") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "${draft.rowCount} row(s) covered by ticked names. Nothing has been created or saved."
+                )
+                if (draft.proposals.isEmpty()) {
+                    Text("No names were proposed. Unclear rows remain Unsure; cancel to leave the review unchanged.")
+                }
+                draft.proposals.forEach { proposal ->
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = proposal.selected,
+                                    onCheckedChange = { onToggle(proposal.id) },
+                                    enabled = enabled
+                                )
+                                Text(
+                                    "${proposal.rowCount} row(s) • ${if (proposal.selected) "ticked" else "unticked"}",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            }
+                            OutlinedTextField(
+                                value = proposal.name,
+                                onValueChange = { onRename(proposal.id, it) },
+                                label = { Text("Category name") },
+                                enabled = enabled,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            val existing = CategoryNameRules.existingMatches(
+                                proposal.name,
+                                categories.map { CategoryChoice(it.id, it.name) }
+                            )
+                            if (existing.isNotEmpty()) {
+                                Text("Reuses existing: ${existing.joinToString { it.name }}")
+                            }
+                            val aiRows = proposal.rowNumbers.count {
+                                draft.sources[it] == CategorySuggestionOrigin.AI
+                            }
+                            if (aiRows > 0) {
+                                Text("$aiRows AI - check row(s) will still need Accept or edit.")
+                            }
+                            Text("Rows: ${proposal.rowNumbers.sorted().joinToString()}")
+                            Row {
+                                Box {
+                                    TextButton(
+                                        onClick = { mergeMenuFor = proposal.id },
+                                        enabled = enabled && draft.proposals.size > 1
+                                    ) {
+                                        Text("Merge into…")
+                                    }
+                                    DropdownMenu(
+                                        expanded = mergeMenuFor == proposal.id,
+                                        onDismissRequest = { mergeMenuFor = null }
+                                    ) {
+                                        draft.proposals.filterNot { it.id == proposal.id }.forEach { target ->
+                                            DropdownMenuItem(
+                                                text = { Text(target.name) },
+                                                onClick = {
+                                                    onMerge(proposal.id, target.id)
+                                                    mergeMenuFor = null
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { onRemove(proposal.id) },
+                                    enabled = enabled
+                                ) {
+                                    Text("Remove")
+                                }
+                            }
+                        }
+                    }
+                }
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                enabled = enabled && draft.rowCount > 0
+            ) {
+                Text("Create names & match rows")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, enabled = enabled) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable

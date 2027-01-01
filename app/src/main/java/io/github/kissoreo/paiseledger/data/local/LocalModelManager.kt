@@ -146,6 +146,26 @@ class LocalModelManager(context: Context) {
         }
     }
 
+    /** Bounded completion for a single short category name; response validation is in domain. */
+    suspend fun completeCategoryName(prompt: String): String {
+        val handle = nativeHandle ?: throw IllegalStateException("Model is not loaded")
+        return withContext(NonCancellable) {
+            withContext(Dispatchers.Default) {
+                val json = nativeComplete(
+                    handle,
+                    prompt,
+                    "",
+                    CATEGORY_NAME_MAX_TOKENS,
+                    MODEL_CONFIG.temperature,
+                    MODEL_CONFIG.topP,
+                    MODEL_CONFIG.topK,
+                    MODEL_CONFIG.seed
+                )
+                nativeText(json)
+            }
+        }
+    }
+
     private fun nativeText(json: String): String {
         val result = JSONObject(json)
         if (result.has("error")) {
@@ -180,5 +200,6 @@ class LocalModelManager(context: Context) {
             seed = 0
         )
         const val MAX_TOKENS = 512
+        const val CATEGORY_NAME_MAX_TOKENS = 32
     }
 }

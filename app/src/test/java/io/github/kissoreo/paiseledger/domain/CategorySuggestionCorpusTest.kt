@@ -13,6 +13,7 @@ class CategorySuggestionCorpusTest {
     private val categories = listOf(
         CategoryChoice(5L, "Food"),
         CategoryChoice(7L, "Transport"),
+        CategoryChoice(8L, "Fuel"),
         CategoryChoice(9L, "Groceries"),
         CategoryChoice(11L, "Bills"),
         CategoryChoice(13L, "Recharge"),
@@ -32,7 +33,7 @@ class CategorySuggestionCorpusTest {
         FakeNarration("Grocery store", "Groceries"),
         FakeNarration("Supermarket groceries", "Groceries"),
         FakeNarration("Uber ride", "Transport"),
-        FakeNarration("Petrol pump", "Transport"),
+        FakeNarration("Petrol pump", "Fuel"),
         FakeNarration("Salary credit", "Salary"),
         FakeNarration("House rent", "Rent"),
         FakeNarration("Pharmacy medicine", "Health"),

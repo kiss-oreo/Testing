@@ -53,11 +53,19 @@ object CategorySuggestionPlanner {
         // matching. If their target is absent or rules conflict, stay Unsure.
         // They also identify known merchants in UPI narrations; an unrecognized
         // UPI/person narration still remains Unsure below.
-        val matchingRules = keywordRules.filter { rule ->
+        val keywordMatches = keywordRules.filter { rule ->
             rule.keywords.any { keyword -> TextMatcher.containsWords(description, keyword) }
         }
-        if (matchingRules.isNotEmpty()) {
+        val matchingRules = keywordMatches.filter { rule ->
+            rule.requiredKind == null || rule.requiredKind == row.transaction.kind
+        }
+        if (matchingRules.size == keywordMatches.size && matchingRules.isNotEmpty()) {
             return keywordDecision(row, matchingRules, categories)
+        }
+        if (keywordMatches.isNotEmpty()) {
+            // A kind-restricted rule (for example salary credit only) must not
+            // fall through to another category or an AI guess.
+            return CategorySuggestion(row.rowNumber, null, unsure = true)
         }
 
         // An unrecognized UPI narration may be a payment to a person. It is not

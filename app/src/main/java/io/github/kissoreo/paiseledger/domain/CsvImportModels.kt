@@ -57,8 +57,21 @@ data class CsvImportState(
     val rows: List<CsvReviewRow> = emptyList(),
     val error: String? = null,
     val suggestionError: String? = null,
-    val suggestionMessage: String? = null
-)
+    val suggestionMessage: String? = null,
+    /** Reviewed names are draft state until the explicit confirmation action. */
+    val categoryNameDraft: CategoryNameDraft? = null,
+    val isApplyingCategoryNames: Boolean = false,
+    val categoryNameError: String? = null,
+    val categoryNameMessage: String? = null
+) {
+    /** State-only cancellation; the caller does not invoke a repository or save API. */
+    fun cancelCategoryNameDraft(): CsvImportState = copy(
+        isSuggesting = false,
+        categoryNameDraft = null,
+        categoryNameError = null,
+        categoryNameMessage = null
+    )
+}
 
 /** Flags possible duplicates without deleting or changing any transaction. */
 object CsvDuplicates {

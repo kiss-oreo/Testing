@@ -17,6 +17,7 @@ import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
 import io.github.kissoreo.paiseledger.domain.CategoryHistory
+import io.github.kissoreo.paiseledger.domain.CategoryNameSuggestionInference
 import io.github.kissoreo.paiseledger.domain.CategoryRules
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionException
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionInference
@@ -31,6 +32,7 @@ import io.github.kissoreo.paiseledger.domain.CsvParser
 import io.github.kissoreo.paiseledger.domain.CsvReviewEditException
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvReviewRules
+import io.github.kissoreo.paiseledger.domain.CsvSuggestionSummary
 import io.github.kissoreo.paiseledger.domain.CsvTransaction
 import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.KeywordCategoryRule
@@ -101,6 +103,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val modelManager = LocalModelManager(application)
     private val categoryInference = CategorySuggestionInference { prompt, grammar ->
         modelManager.completeCategory(prompt, grammar)
+    }
+    private val categoryNameInference = CategoryNameSuggestionInference { prompt ->
+        modelManager.completeCategoryName(prompt)
     }
     private val modelPreferences = application.getSharedPreferences(
         "local_model_selection",
@@ -337,6 +342,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadCsv(content: String) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         viewModelScope.launch {
             _csvImport.value = CsvImportState(isLoading = true)
             try {
@@ -373,14 +379,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rows = _csvImport.value.rows.map { row ->
                 if (row.rowNumber == rowNumber) row.copy(included = included) else row
             },
-            error = null
+            error = null,
+            categoryNameDraft = null,
+            categoryNameError = null,
+            categoryNameMessage = null
         )
     }
 
     fun setCsvRowCategory(rowNumber: Int, categoryId: Long?) {
         _csvImport.value = _csvImport.value.copy(
             rows = CsvCategoryRules.assign(_csvImport.value.rows, rowNumber, categoryId),
-            error = null
+            error = null,
+            categoryNameDraft = null,
+            categoryNameError = null,
+            categoryNameMessage = null
         )
     }
 
@@ -400,7 +412,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rows = CsvCategoryRules.acceptAiProposal(current.rows, rowNumber),
             error = null,
             suggestionError = null,
-            suggestionMessage = "AI - check accepted for row $rowNumber. Review and save explicitly."
+            suggestionMessage = "AI - check accepted for row $rowNumber. Review and save explicitly.",
+            categoryNameDraft = null,
+            categoryNameError = null,
+            categoryNameMessage = null
         )
     }
 
@@ -436,7 +451,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rows = CsvDuplicates.recheck(rows, csvExistingTransactions),
                 error = null,
                 suggestionError = null,
-                suggestionMessage = null
+                suggestionMessage = null,
+                categoryNameDraft = null,
+                categoryNameError = null,
+                categoryNameMessage = null
             )
             null
         } catch (error: CsvReviewEditException) {
@@ -455,11 +473,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _csvImport.value = _csvImport.value.copy(
             rows = CsvCategoryRules.applyToSelected(_csvImport.value.rows, categoryId),
-            error = null
+            error = null,
+            categoryNameDraft = null,
+            categoryNameError = null,
+            categoryNameMessage = null
         )
     }
 
     fun addCategoryFromImport(name: String) {
+        if (_csvImport.value.categoryNameDraft != null ||
+            _csvImport.value.isApplyingCategoryNames
+        ) {
+            return
+        }
         if (CategoryRules.normalizeName(name) == null) {
             _csvImport.value = _csvImport.value.copy(error = "Enter a category name.")
             return
@@ -488,16 +514,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 current.rows.filterNot { it.rowNumber == rowNumber },
                 csvExistingTransactions
             ),
-            error = null
+            error = null,
+            categoryNameDraft = null,
+            categoryNameError = null,
+            categoryNameMessage = null
         )
     }
 
     fun clearCsvImport() {
+        if (_csvImport.value.isApplyingCategoryNames) return
         csvExistingTransactions = emptyList()
         _csvImport.value = CsvImportState()
     }
 
     fun saveCsvImport() {
+        if (_csvImport.value.categoryNameDraft != null ||
+            _csvImport.value.isApplyingCategoryNames
+        ) {
+            return
+        }
         val rows = _csvImport.value.rows
         viewModelScope.launch {
             _csvImport.value = _csvImport.value.copy(isSaving = true, error = null)
@@ -705,7 +740,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun suggestCsvCategories() {
         val model = _modelState.value
         val review = _csvImport.value
-        if (review.isSuggesting || review.isSaving || model.isBusy) return
+        if (review.isSuggesting || review.isSaving || review.isApplyingCategoryNames ||
+            review.categoryNameDraft != null || model.isBusy
+        ) {
+            return
+        }
         val modelAvailable = model.isReady
         val rows = review.rows.filter { it.included }
         if (rows.isEmpty()) {
@@ -723,7 +762,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (modelAvailable && !beginModelOperation("Suggesting categories")) return
         _csvImport.update {
-            it.copy(isSuggesting = true, suggestionError = null, suggestionMessage = null)
+            it.copy(
+                isSuggesting = true,
+                suggestionError = null,
+                suggestionMessage = null,
+                categoryNameDraft = null,
+                categoryNameError = null,
+                categoryNameMessage = null
+            )
         }
 
         launchModelOperation {
@@ -747,51 +793,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 currentCoroutineContext().ensureActive()
                 _csvImport.update { current ->
-                    val ruleDrafts = result.suggestions.count {
-                        !it.unsure && it.origin == CategorySuggestionOrigin.RULE
-                    }
-                    val aiChecks = result.aiCheckCount
-                    val aiGuesses = result.aiGuessCount
-                    val unsure = result.unsureCount
-                    val failed = result.failedCount
-                    val needsAi = result.needsAiCount
-                    val message = when {
-                        result.suggestions.isEmpty() ->
-                            "No category drafts were needed. No rows were changed."
-                        aiChecks > 0 && failed > 0 ->
-                            "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks; " +
-                                "$failed AI response(s) need review. Accept proposed categories " +
-                                "or edit AI - check rows before saving."
-                        aiChecks > 0 ->
-                            "Rules/history drafts: $ruleDrafts; AI - check: $aiChecks " +
-                                "($aiGuesses category proposal(s)). Accept proposals before saving; " +
-                                "Unsure rows need a category."
-                        failed > 0 && ruleDrafts == 0 ->
-                            "No confident category; $unsure row(s) marked Unsure" +
-                                (if (needsAi > 0) "; $needsAi row(s) need AI" else "") +
-                                ". Review or choose a category before saving."
-                        failed > 0 ->
-                            "Draft categories applied to $ruleDrafts row(s); $unsure row(s) marked Unsure; " +
-                                "$failed row(s) need AI/manual review. Review before saving."
-                        unsure > 0 ->
-                            "Draft suggestions applied to $ruleDrafts row(s); $unsure row(s) marked Unsure. " +
-                                "Choose categories before saving those rows."
-                        else ->
-                            "Draft suggestions applied to $ruleDrafts row(s). " +
-                                "Review or override them before saving."
-                    }
+                    val updatedRows = CategorySuggestionRules.applySuggestions(
+                        current.rows,
+                        result.suggestions
+                    )
+                    val summary = CsvSuggestionSummary.from(updatedRows, result)
                     current.copy(
-                        rows = CategorySuggestionRules.applySuggestions(
-                            current.rows,
-                            result.suggestions
-                        ),
+                        rows = updatedRows,
                         isSuggesting = false,
-                        suggestionError = if (failed > 0 && ruleDrafts == 0 && aiChecks == 0) {
+                        categoryNameDraft = null,
+                        categoryNameError = null,
+                        categoryNameMessage = null,
+                        suggestionError = if (summary.noConfidentCategory) {
                             "No confident category. Rows are marked Unsure; review them or try again with a loaded model."
                         } else {
                             null
                         },
-                        suggestionMessage = message
+                        suggestionMessage = summary.message
                     )
                 }
                 finishInference()
@@ -824,6 +842,226 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 finishInference()
             } finally {
                 modelOperation = null
+            }
+        }
+    }
+
+    /** Builds a reviewable name draft; it does not apply suggestions to review rows. */
+    fun suggestCategoryNames() {
+        val model = _modelState.value
+        val review = _csvImport.value
+        if (review.isSuggesting || review.isSaving || review.isApplyingCategoryNames ||
+            review.categoryNameDraft != null || model.isBusy
+        ) {
+            return
+        }
+        val rows = review.rows.filter {
+            it.included && it.categoryId == null && !it.isAiCheck
+        }
+        if (rows.isEmpty()) {
+            _csvImport.update {
+                it.copy(
+                    categoryNameDraft = null,
+                    categoryNameError = null,
+                    categoryNameMessage = "No rows need category names; existing choices were preserved."
+                )
+            }
+            return
+        }
+        val modelAvailable = model.isReady
+        if (modelAvailable && !beginModelOperation("Suggesting category names")) return
+        _csvImport.update {
+            it.copy(
+                isSuggesting = true,
+                categoryNameDraft = null,
+                categoryNameError = null,
+                categoryNameMessage = null,
+                suggestionError = null,
+                suggestionMessage = null
+            )
+        }
+
+        launchModelOperation {
+            try {
+                val currentCategories = categoryDao.observeAll().first().map {
+                    CategoryChoice(it.id, it.name)
+                }
+                val savedHistory = transactionDao.observeAll().first().map {
+                    CategoryHistory(it.description, it.categoryId)
+                }
+                val reviewHistory = CsvCategoryRules.confirmedHistory(review.rows)
+                val result = categoryNameInference.run(
+                    rows = rows,
+                    categories = currentCategories,
+                    history = savedHistory + reviewHistory,
+                    modelAvailable = modelAvailable,
+                    keywordRules = _keywordRules.value
+                )
+                currentCoroutineContext().ensureActive()
+                _csvImport.update { current ->
+                    if (current.rows != review.rows) {
+                        current.copy(
+                            isSuggesting = false,
+                            categoryNameError = "The review changed; suggest names again. No categories were created."
+                        )
+                    } else {
+                        val failed = result.failedCount
+                        current.copy(
+                            isSuggesting = false,
+                            categoryNameDraft = result.draft,
+                            categoryNameError = null,
+                            categoryNameMessage = buildString {
+                                append(
+                                    "Review ${result.draft.proposals.size} proposed name(s) covering " +
+                                        "${result.proposedRowCount} row(s). Nothing is created until you confirm."
+                                )
+                                if (failed > 0) {
+                                    append(" $failed AI response(s) were unusable; those rows remain Unsure/AI - check.")
+                                }
+                            }
+                        )
+                    }
+                }
+                finishInference()
+            } catch (_: CancellationException) {
+                _csvImport.update {
+                    it.copy(
+                        isSuggesting = false,
+                        categoryNameDraft = null,
+                        categoryNameError = "Suggestion cancelled. No categories or rows were changed.",
+                        categoryNameMessage = null
+                    )
+                }
+                finishInference()
+            } catch (_: Throwable) {
+                _csvImport.update {
+                    it.copy(
+                        isSuggesting = false,
+                        categoryNameDraft = null,
+                        categoryNameError = "The on-device name suggestion failed. No categories or rows were changed.",
+                        categoryNameMessage = null
+                    )
+                }
+                finishInference()
+            } finally {
+                modelOperation = null
+            }
+        }
+    }
+
+    fun updateCategoryName(proposalId: String, newName: String) {
+        if (_csvImport.value.isApplyingCategoryNames) return
+        _csvImport.update { current ->
+            val draft = current.categoryNameDraft ?: return@update current
+            current.copy(
+                categoryNameDraft = draft.update(proposalId, newName),
+                categoryNameError = null,
+                categoryNameMessage = null
+            )
+        }
+    }
+
+    fun toggleCategoryName(proposalId: String) {
+        if (_csvImport.value.isApplyingCategoryNames) return
+        _csvImport.update { current ->
+            val draft = current.categoryNameDraft ?: return@update current
+            current.copy(
+                categoryNameDraft = draft.toggle(proposalId),
+                categoryNameError = null,
+                categoryNameMessage = null
+            )
+        }
+    }
+
+    fun mergeCategoryNames(fromId: String, intoId: String) {
+        if (_csvImport.value.isApplyingCategoryNames) return
+        _csvImport.update { current ->
+            val draft = current.categoryNameDraft ?: return@update current
+            current.copy(
+                categoryNameDraft = draft.merge(fromId, intoId),
+                categoryNameError = null,
+                categoryNameMessage = null
+            )
+        }
+    }
+
+    fun removeCategoryName(proposalId: String) {
+        if (_csvImport.value.isApplyingCategoryNames) return
+        _csvImport.update { current ->
+            val draft = current.categoryNameDraft ?: return@update current
+            current.copy(
+                categoryNameDraft = draft.remove(proposalId),
+                categoryNameError = null,
+                categoryNameMessage = null
+            )
+        }
+    }
+
+    /** Cancelling a draft or an inference request has no database or row-save effect. */
+    fun cancelCategoryNameSuggestions() {
+        if (_csvImport.value.isApplyingCategoryNames) return
+        if (_modelState.value.operation == "Suggesting category names") {
+            modelOperation?.cancel()
+        }
+        _csvImport.update { it.cancelCategoryNameDraft() }
+    }
+
+    /** The only action that creates reviewed names; CSV rows still require Save. */
+    fun confirmCategoryNames() {
+        val current = _csvImport.value
+        val draft = current.categoryNameDraft ?: return
+        if (current.isApplyingCategoryNames || current.isSuggesting || current.isSaving ||
+            draft.rowCount == 0
+        ) {
+            return
+        }
+        viewModelScope.launch {
+            _csvImport.update {
+                it.copy(isApplyingCategoryNames = true, categoryNameError = null)
+            }
+            try {
+                val result = csvImportRepository.applyCategoryNames(current.rows, draft)
+                if (result.error != null) {
+                    _csvImport.update {
+                        it.copy(
+                            isApplyingCategoryNames = false,
+                            categoryNameError = result.error
+                        )
+                    }
+                } else {
+                    val message = buildString {
+                        append("Category names confirmed for ${result.matchedRowCount} row(s).")
+                        if (result.createdCategoryCount > 0) {
+                            append(" Created ${result.createdCategoryCount} category name(s); existing matches were reused.")
+                        } else {
+                            append(" Existing categories were reused; no duplicate names were created.")
+                        }
+                        if (result.aiCheckRowCount > 0) {
+                            append(" ${result.aiCheckRowCount} AI - check row(s) still need Accept or edit.")
+                        }
+                        if (result.unsureRowCount > 0) {
+                            append(" ${result.unsureRowCount} row(s) remain Unsure.")
+                        }
+                        append(" Review and save explicitly.")
+                    }
+                    _csvImport.update {
+                        it.copy(
+                            rows = result.rows,
+                            categoryNameDraft = null,
+                            isApplyingCategoryNames = false,
+                            categoryNameError = null,
+                            categoryNameMessage = message,
+                            suggestionMessage = null
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                _csvImport.update {
+                    it.copy(
+                        isApplyingCategoryNames = false,
+                        categoryNameError = "Could not confirm the names. No CSV rows were saved."
+                    )
+                }
             }
         }
     }

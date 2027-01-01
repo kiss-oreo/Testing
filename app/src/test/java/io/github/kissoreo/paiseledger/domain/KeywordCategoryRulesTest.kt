@@ -1,6 +1,7 @@
 package io.github.kissoreo.paiseledger.domain
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +46,32 @@ class KeywordCategoryRulesTest {
             KeywordCategoryRules.parse("TNEB, > Bills")
         }.exceptionOrNull()
         assertTrue(blankKeyword is KeywordRuleException)
+    }
+
+    @Test
+    fun `fuel and credit-only salary defaults are explicit`() {
+        val fuel = KeywordCategoryRules.defaults.single { it.id == "fuel" }
+        val salary = KeywordCategoryRules.defaults.single { it.id == "salary" }
+
+        assertEquals(listOf("fuel", "petrol"), fuel.keywords)
+        assertEquals("Fuel", fuel.categoryName)
+        assertNull(fuel.requiredKind)
+        assertEquals(TransactionKind.INCOME, salary.requiredKind)
+        assertTrue(KeywordCategoryRules.format(listOf(salary)).contains("(credit only)"))
+        assertEquals(
+            salary.copy(id = "rule-1"),
+            KeywordCategoryRules.parse(KeywordCategoryRules.format(listOf(salary))).single()
+        )
+    }
+
+    @Test
+    fun `rule qualifiers reject conflicting transaction kinds`() {
+        val error = runCatching {
+            KeywordCategoryRules.parse("salary (credit only) > Salary (expense only)")
+        }.exceptionOrNull()
+
+        assertTrue(error is KeywordRuleException)
+        assertTrue(error?.message.orEmpty().contains("Line 1"))
     }
 
     @Test
