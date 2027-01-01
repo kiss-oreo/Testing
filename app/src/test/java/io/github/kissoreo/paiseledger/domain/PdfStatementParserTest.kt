@@ -119,7 +119,9 @@ class PdfStatementParserTest {
         assertEquals(TransactionKind.INCOME, result.transactions[1].kind)
         assertEquals(100_000L, result.transactions[0].amountPaise)
         assertTrue(result.transactions[0].description.contains("Fake bill"))
-        assertFalse(result.transactions[0].description.contains("12345"))
+        // Cheque references stay as narration; they are not parsed as amounts.
+        assertTrue(result.transactions[0].description.contains("12345"))
+        assertFalse(result.transactions[0].description.contains("₹1,000.00"))
         assertTrue(result.balanceWarnings.isEmpty())
     }
 
@@ -148,6 +150,12 @@ class PdfStatementParserTest {
         assertEquals(12_345_678L, result.transactions[0].amountPaise)
         assertTrue(result.transactions[0].description.contains("Fake Merchant"))
         assertEquals("FAKE-UTR-123456", result.transactions[0].utr)
+        val aiPrompt = CategorySuggestionRules.prompt(
+            result.reviewRows().first(),
+            listOf(CategoryChoice(1L, "Fake category"))
+        )
+        assertFalse(aiPrompt.contains("Jan 16, 2026"))
+        assertFalse(aiPrompt.contains("1,23,456.78"))
         assertEquals(1, result.duplicateWarnings.size)
         val rows = result.reviewRows()
         assertTrue(rows[0].duplicate == false)
