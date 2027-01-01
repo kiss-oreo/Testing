@@ -244,6 +244,47 @@ class PdfStatementLayoutRegressionTest {
     }
 
     @Test
+    fun `axis reads 162 merged debit rows without false unreadable rows`() {
+        val openingPaise = 200_000L
+        val rows = mutableListOf(
+            axisHeader(),
+            row(35f, cell("15-01-2026", 20f), cell("Opening Balance", 160f), cell("2,000.00", 480f))
+        )
+        repeat(162) { index ->
+            val y = 50f + index * 40f
+            val balance = fakeAmount(openingPaise - (index + 1) * 1_019L)
+            rows += row(y, cell("Fake merchant", 160f))
+            rows += row(y + 8f, cell("remark line one", 160f))
+            rows += row(
+                y + 16f,
+                cell("16-01-2026", 20f),
+                cell("12345", 90f),
+                cell("remark line two", 160f),
+                cell("10.19 $balance 1595", 300f, width = 200f)
+            )
+        }
+        val closing = fakeAmount(openingPaise - 162 * 1_019L)
+        rows += row(50f + 162 * 40f + 10f, cell("Closing Balance", 160f), cell(closing, 480f))
+
+        val result = PdfStatementParser.parse(
+            document(page(1, *rows.toTypedArray())),
+            PdfBank.AXIS
+        )
+
+        assertEquals(162, result.transactions.size)
+        assertEquals(0, result.unreadableRows.size)
+        assertEquals(162, result.rowsFound)
+        assertEquals(162, result.rowsRead)
+        assertEquals(0, result.rowsUnreadable)
+        assertEquals(0L, result.reconciliation?.creditsPaise)
+        assertEquals(165_078L, result.reconciliation?.debitsPaise)
+        assertEquals(200_000L, result.reconciliation?.openingBalancePaise)
+        assertEquals(34_922L, result.reconciliation?.closingBalancePaise)
+        assertEquals(true, result.reconciliation?.matches)
+        assertTrue(result.balanceWarnings.isEmpty())
+    }
+
+    @Test
     fun `canara metadata and balance rows are not transactions or unreadable`() {
         val result = canaraWithClosing("8.00")
 
