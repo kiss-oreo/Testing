@@ -71,7 +71,8 @@ object CategoryNameRules {
      */
     fun canonicalName(name: String, categories: List<CategoryChoice>): String? {
         val usableCategories = categories.filter {
-            !it.name.equals("Unsure", ignoreCase = true)
+            !it.name.equals("Unsure", ignoreCase = true) &&
+                it.name.none { character -> character.isISOControl() }
         }
         // Existing user-created names may contain punctuation that a new short
         // name cannot use. Match those names before applying new-name validation.

@@ -126,7 +126,7 @@ fun CsvImportScreen(
                         when {
                             state.isSaving -> "Saving reviewed rows…"
                             state.isApplyingCategoryNames -> "Confirming category names…"
-                            state.isSuggesting -> "Suggesting category names on device…"
+                            state.isSuggesting -> "Suggesting categories on device…"
                             else -> "Reading CSV…"
                         }
                     )
@@ -234,18 +234,26 @@ fun CsvImportScreen(
             item {
                 Button(
                     onClick = onSuggestCategories,
-                    enabled = includedCount > 0 &&
-                        !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
+                    enabled = includedCount > 0 && !state.isSaving && !state.isSuggesting &&
+                        !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Suggest categories")
                 }
             }
             item {
+                Text(
+                    if (modelReady) {
+                        "Existing-category suggestions use history and keywords first, then only existing categories; nothing saves automatically."
+                    } else {
+                        "History and keyword drafts work now. Load a model on the AI tab for unresolved rows."
+                    }
+                )
+            }
+            item {
                 Button(
                     onClick = onSuggestCategoryNames,
-                    enabled = includedCount > 0 &&
-                        !state.isSaving && !state.isSuggesting &&
+                    enabled = includedCount > 0 && !state.isSaving && !state.isSuggesting &&
                         !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -255,15 +263,6 @@ fun CsvImportScreen(
             item {
                 Text(
                     "Name suggestions propose new or existing names for review. Tick, rename, merge, or remove them before creating anything. Keyword rules run first; AI is used only for leftover rows."
-                )
-            }
-            item {
-                Text(
-                    if (modelReady) {
-                        "Uses history and keywords first, then only existing categories; nothing saves automatically."
-                    } else {
-                        "History and keyword drafts work now. Load a model on the AI tab for unresolved rows."
-                    }
                 )
             }
 

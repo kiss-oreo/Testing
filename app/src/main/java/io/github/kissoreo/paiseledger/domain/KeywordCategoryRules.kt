@@ -62,6 +62,16 @@ object KeywordCategoryRules {
         KeywordCategoryRule("shopping", listOf("shopping"), "Shopping")
     )
 
+    /** Exact pre-stage-4 defaults, used only to upgrade untouched saved rule text. */
+    val legacyDefaults: List<KeywordCategoryRule> = defaults.mapNotNull { rule ->
+        when (rule.id) {
+            "fuel" -> null
+            "salary" -> rule.copy(requiredKind = null)
+            "transport" -> rule.copy(keywords = rule.keywords + listOf("fuel", "petrol"))
+            else -> rule
+        }
+    }
+
     fun parse(text: String): List<KeywordCategoryRule> {
         val rules = mutableListOf<KeywordCategoryRule>()
         text.lineSequence().forEachIndexed { index, rawLine ->

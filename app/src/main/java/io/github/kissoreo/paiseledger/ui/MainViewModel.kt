@@ -371,10 +371,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCsvImportError(error: String) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         _csvImport.value = CsvImportState(error = error)
     }
 
     fun setCsvRowIncluded(rowNumber: Int, included: Boolean) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         _csvImport.value = _csvImport.value.copy(
             rows = _csvImport.value.rows.map { row ->
                 if (row.rowNumber == rowNumber) row.copy(included = included) else row
@@ -387,6 +389,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setCsvRowCategory(rowNumber: Int, categoryId: Long?) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         _csvImport.value = _csvImport.value.copy(
             rows = CsvCategoryRules.assign(_csvImport.value.rows, rowNumber, categoryId),
             error = null,
@@ -398,6 +401,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Accepts one AI - check proposal; saving still requires the explicit Save button. */
     fun acceptCsvAiSuggestion(rowNumber: Int) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         val current = _csvImport.value
         val row = current.rows.firstOrNull { it.rowNumber == rowNumber } ?: return
         val proposal = row.aiProposal ?: return
@@ -429,6 +433,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         categoryId: Long?,
         included: Boolean
     ): String? {
+        if (_csvImport.value.isApplyingCategoryNames) {
+            return "Category name confirmation is in progress."
+        }
         val current = _csvImport.value
         val row = current.rows.firstOrNull { it.rowNumber == rowNumber }
             ?: return "This review row is no longer available."
@@ -463,6 +470,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun applyCsvCategoryToSelected(categoryId: Long) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         if (categoryId <= 0) {
             _csvImport.value = _csvImport.value.copy(error = "Choose a category first.")
             return
@@ -508,6 +516,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun removeCsvRow(rowNumber: Int) {
+        if (_csvImport.value.isApplyingCategoryNames) return
         val current = _csvImport.value
         _csvImport.value = current.copy(
             rows = CsvDuplicates.recheck(
@@ -1015,10 +1024,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ) {
             return
         }
+        _csvImport.update {
+            it.copy(isApplyingCategoryNames = true, categoryNameError = null)
+        }
         viewModelScope.launch {
-            _csvImport.update {
-                it.copy(isApplyingCategoryNames = true, categoryNameError = null)
-            }
             try {
                 val result = csvImportRepository.applyCategoryNames(current.rows, draft)
                 if (result.error != null) {
@@ -1030,7 +1039,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 } else {
                     val message = buildString {
-                        append("Category names confirmed for ${result.matchedRowCount} row(s).")
+                        append("Reviewed names cover ${result.matchedRowCount} row(s).")
                         if (result.createdCategoryCount > 0) {
                             append(" Created ${result.createdCategoryCount} category name(s); existing matches were reused.")
                         } else {
@@ -1055,6 +1064,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
                 _csvImport.update {
                     it.copy(

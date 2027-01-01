@@ -78,7 +78,8 @@ rows. Deterministic keyword rules run first, followed by saved/review history an
 existing-category matching; only leftover rows use the local model. Defaults include
 `fuel` and `petrol` → **Fuel**, and `salary` → **Salary** only for credit/income rows.
 Existing equivalent categories are reused, and near-duplicates such as Bill/Bills
-are grouped or rejected for review rather than inserted twice.
+are grouped or rejected for review rather than inserted twice. The exact old default
+rule text is upgraded once; custom edited rules are preserved.
 
 The review dialog shows each name's actual row count. You can tick, rename, merge,
 or remove names before anything is created. **Create names & match rows** is the
