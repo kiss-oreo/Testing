@@ -579,9 +579,17 @@ object PdfStatementParser {
         val unreadable = mutableListOf<PdfUnreadableRow>()
         private var current: PhonePeBlock? = null
         private var orphan: PhonePeBlock? = null
+        private var currentPage: Int? = null
         private var order = 0
 
         fun consume(line: PdfTextLine) {
+            if (currentPage != null && currentPage != line.page) {
+                // A new page must not absorb an undated next-page row into the
+                // previous block. Incomplete blocks remain reviewable instead.
+                finishCurrent()
+                finishOrphan()
+            }
+            currentPage = line.page
             if (isPageFooter(line)) return
             // Positioned statements can put a logo or other cell before the date.
             // Inspect every cell, but keep the date prefix anchored to that cell.

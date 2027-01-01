@@ -283,6 +283,33 @@ class PdfStatementParserTest {
     }
 
     @Test
+    fun `phonepe page boundary does not absorb an undated next page row`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    row(20f, "Jan 16, 2026" to 20f, "Paid to Fake Page One" to 120f),
+                    row(35f, "DEBIT ₹10.00" to 120f),
+                    row(50f, "Transaction ID: T000301" to 120f),
+                    row(65f, "UTR: FAKE-UTR-300001" to 120f)
+                ),
+                page(
+                    2,
+                    row(20f, "Paid to Fake Undated" to 120f),
+                    row(35f, "DEBIT ₹5.00" to 120f)
+                )
+            ),
+            PdfBank.PHONEPE
+        )
+
+        assertEquals(1, result.transactions.size)
+        assertEquals(1, result.unreadableRows.size)
+        assertEquals(2, result.unreadableRows.single().page)
+        assertEquals(2, result.rowsFound)
+        assertEquals(1, result.rowsUnreadable)
+    }
+
+    @Test
     fun `unreadable row is reviewable excluded and rejected by AI prompt`() {
         val result = PdfStatementParser.parse(
             document(

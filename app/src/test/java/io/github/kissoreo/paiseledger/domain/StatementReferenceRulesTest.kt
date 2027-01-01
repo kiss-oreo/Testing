@@ -39,5 +39,10 @@ class StatementReferenceRulesTest {
         )
         assertTrue(StatementReferenceRules.isShopPayment(first))
         assertEquals("Fake Shop", StatementReferenceRules.shopName(second))
+        assertEquals(
+            "Fake Shop",
+            StatementReferenceRules.shopName("Fake Shop | Transaction ID: T000123")
+        )
+        assertTrue(StatementReferenceRules.isShopPayment("Fake Shop"))
     }
 }

@@ -32,6 +32,10 @@ object StatementReferenceRules {
         """\b(?:shop|merchant)\b.*\b(?:payment|transaction)\b|\b(?:payment|transaction)\b.*\b(?:shop|merchant)\b""",
         RegexOption.IGNORE_CASE
     )
+    private val shopNarration = Regex(
+        """\b(?:shop|merchant)\b""",
+        RegexOption.IGNORE_CASE
+    )
 
     fun extractTransactionId(text: String): String? =
         transactionIdPattern.find(text)?.groupValues?.get(1)?.trim()
@@ -64,8 +68,14 @@ object StatementReferenceRules {
     /** Returns the merchant portion of an explicit PhonePe/shop narration. */
     fun shopName(description: String): String? {
         val clean = removeReferences(description)
-        val prefix = shopPrefix.find(clean) ?: return null
-        val remainder = clean.substring(prefix.range.last + 1)
+        val prefix = shopPrefix.find(clean)
+        val remainder = if (prefix != null) {
+            clean.substring(prefix.range.last + 1)
+        } else {
+            // CSV review rows may contain only the merchant narration.
+            if (!shopNarration.containsMatchIn(clean)) return null
+            clean
+        }
         val name = remainder
             .split(Regex("(?i)\\b(?:DEBIT|CREDIT)\\b|₹|\\bRs\\.?"))
             .firstOrNull().orEmpty()

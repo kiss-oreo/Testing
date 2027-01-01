@@ -119,9 +119,9 @@ class CsvImportRepository(private val database: AppDatabase) {
                         row.transactionId?.let { "Transaction ID: $it" },
                         row.reference?.let { "UTR: $it" }
                     )
-                    val sourceNote = (listOfNotNull(row.sourceNote) + referenceNotes)
+                    val source = row.sourceNote ?: "Imported from CSV"
+                    val sourceNote = (listOf(source) + referenceNotes)
                         .joinToString(" | ")
-                        .ifBlank { "Imported from CSV" }
                     transactionDao.insert(
                         TransactionEntity(
                             amountPaise = row.transaction.amountPaise,
