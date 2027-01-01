@@ -2,9 +2,10 @@
 
 A fresh, offline-first Android personal-finance app. The ledger contains INR/paise
 money handling, categories, monthly budgets, dashboard, and non-destructive Room
-migrations. Reviewed CSV statement import and an offline local-AI category
-suggestion stage are implemented; phone verification and PR review are still
-pending. PDF import, encrypted backup, and app lock remain separate later stages.
+migrations. Reviewed CSV statement import, offline local-AI category suggestions,
+and explicitly reviewed CSV category-name suggestions are implemented; phone
+verification and PR review are still pending. PDF import, encrypted backup, and
+app lock remain separate later stages.
 
 ## Privacy and data rules
 
@@ -70,6 +71,27 @@ rows; no row is saved merely by opening a file. Invalid or ambiguous rows produc
 a row-number error instead of a guessed value. Duplicate warnings are recalculated
 after edits without silently changing inclusion. The Room schema is unchanged.
 
+### Reviewed category names
+
+**Suggest category names** builds a separate draft from included, uncategorized
+rows. Deterministic keyword rules run first, followed by saved/review history and
+existing-category matching; only leftover rows use the local model. Defaults include
+`fuel` and `petrol` → **Fuel**, and `salary` → **Salary** only for credit/income rows.
+Existing equivalent categories are reused, and near-duplicates such as Bill/Bills
+are grouped or rejected for review rather than inserted twice.
+
+The review dialog shows each name's actual row count. You can tick, rename, merge,
+or remove names before anything is created. **Create names & match rows** is the
+only action that creates categories; it returns updated in-memory review assignments,
+while CSV transactions still require the separate explicit Save action. Unclear
+rows remain **Unsure**, and AI-origin row matches remain exactly **AI - check** until
+accepted or edited. Cancelling the draft or an inference request creates no categories
+and saves no rows. Suggestion messages count the actual selected rows covered,
+including categories chosen before the current run.
+
+The phone checklist is in
+[docs/category-name-suggestions-phone-tests.md](docs/category-name-suggestions-phone-tests.md).
+
 ### CSV phone test list (not yet run)
 
 1. Import a fake CSV containing Indian-grouped debit and credit amounts.
@@ -121,8 +143,10 @@ out). Suggestions use existing categories, one draft assignment per included row
 and strict response validation. A real AI category proposal requires one Accept tap
 or an explicit edit before saving, and is never learned as unconfirmed history.
 Users can override every draft; only the explicit Save button persists reviewed CSV
-rows. Prompt and raw-reply text are never logged or displayed; transaction contents
-are never logged.
+rows. **Suggest category names** is a separate review flow for new/existing names;
+it does not bypass the existing-category AI protocol or its **AI - check** safeguards.
+Prompt and raw-reply text are never logged or displayed; transaction contents are
+never logged.
 
 The fake 20-narration rules report is in
 [docs/category-rules-report.md](docs/category-rules-report.md). It reports 16 rules
@@ -136,6 +160,7 @@ CSV source and fake-data unit tests are present, along with strict local-AI
 suggestion parser tests. CI runs unit/Room tests, the published-AAR privacy audit,
 debug and signed-release APK builds, merged-manifest privacy checks, and
 `apksigner` verification when the four signing secrets are configured. The latest
-result and downloadable APK artifact are on the local-AI pull request. Phone tests
-are pending; no phone-test result or merge is claimed. PDF import, encrypted
-backup, and app lock remain separate later stages.
+result and downloadable APK artifact are on the local-AI pull request. The stage-4
+category-name checklist is separate and remains pending. Phone tests are pending;
+no phone-test result or merge is claimed. PDF import, encrypted backup, and app
+lock remain separate later stages.

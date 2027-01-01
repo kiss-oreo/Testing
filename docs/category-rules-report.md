@@ -1,15 +1,17 @@
 # Deterministic category rules — fake narration report
 
 This is a fake-data rules test, not a real-model evaluation. The test uses the
-following existing fake categories: Food, Transport, Groceries, Bills, Recharge,
-Salary, Rent, Health, Shopping, and Entertainment. It runs with no saved history
+following existing fake categories: Food, Transport, Fuel, Groceries, Bills,
+Recharge, Salary, Rent, Health, Shopping, and Entertainment. It runs with no saved history
 and `modelAvailable = false`, so no model is called.
 
 The editable defaults include the requested mappings: `TNEB`, `Airtel`, and
 `recharge` to **Bills**; `medical` and `pharmacy` to **Health**; and `biryani`,
 `tea`, `restaurant`, and `hotel` to **Food**. Existing deterministic defaults for
 salary, rent, groceries, transport, shopping, and related bill/food keywords are
-retained.
+retained. New defaults map `fuel` and `petrol` to **Fuel**, and restrict `salary` to
+**Salary** for credit/income transactions only (`salary (credit only) > Salary` in
+editable rule text). A debit containing `salary` does not inherit that rule.
 
 | # | Fake Indian narration | Expected category / review target | Rules-only outcome |
 |---:|---|---|---|
@@ -21,7 +23,7 @@ retained.
 | 6 | Grocery store | Groceries | Rules — Groceries |
 | 7 | Supermarket groceries | Groceries | Rules — Groceries |
 | 8 | Uber ride | Transport | Rules — Transport |
-| 9 | Petrol pump | Transport | Rules — Transport |
+| 9 | Petrol pump | Fuel | Rules — Fuel |
 | 10 | Salary credit | Salary | Rules — Salary |
 | 11 | House rent | Rent | Rules — Rent |
 | 12 | Pharmacy medicine | Health | Rules — Health |

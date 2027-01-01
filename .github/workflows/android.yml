@@ -31,6 +31,16 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Compile app and unit tests
+        run: |
+          set +e
+          ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --stacktrace > "$RUNNER_TEMP/compile.log" 2>&1
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            python3 scripts/gradle_test_diagnostics.py "$RUNNER_TEMP/compile.log"
+          fi
+          exit "$status"
+
       - name: Run unit and Room migration tests
         run: |
           set +e

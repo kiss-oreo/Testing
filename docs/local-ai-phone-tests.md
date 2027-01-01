@@ -1,6 +1,6 @@
 # Local AI phone test list — stages 1–2
 
-VersionCode **12** (`0.1.11-stage-3-ai-safety`) is the stage-3 review build. Use the
+VersionCode **13** (`0.1.12-stage-4-category-names`) is the current review build. Use the
 signed `app-release.apk` from the latest successful Android CI artifact for PR #4
 (the artifact name is `paise-ledger-apks-<run-id>`). CI verifies the APK signature
 before upload. Check boxes record supplied results; unchecked items remain pending.
@@ -84,6 +84,12 @@ it. No phone/emulator validation of this build has been completed.
 - [ ] Confirm rules/history overrides, CSV editing, strict validation, duplicate
   warnings, offline operation, and privacy safeguards still work.
 
+## Stage 4: reviewed category names
+
+- [ ] Complete the dedicated [category-name suggestion checklist](category-name-suggestions-phone-tests.md),
+  including tick/rename/merge/remove, cancellation, Fuel and credit-only Salary rules,
+  AI - check, Unsure, corrected row counts, and the separate explicit CSV save.
+
 ## Offline and privacy checks
 
 - [ ] Enable airplane mode and repeat model loading, fake test, CSV suggestions, manual
@@ -96,5 +102,5 @@ it. No phone/emulator validation of this build has been completed.
   merged manifests.
 
 Record pass/fail and device/Android version for each item. No phone or emulator test
-of versionCode 12 has been run by the agent; all items above remain pending until the
+of versionCode 13 has been run by the agent; all items above remain pending until the
 user supplies results.
