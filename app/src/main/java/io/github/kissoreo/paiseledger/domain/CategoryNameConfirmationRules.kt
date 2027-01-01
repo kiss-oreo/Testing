@@ -108,7 +108,7 @@ object CategoryNameConfirmationRules {
             }
         }
         val reviewedRows = updated.filter { it.rowNumber in draft.sources }
-        CategoryNameApplyResult(
+        return CategoryNameApplyResult(
             rows = updated,
             createdCategoryCount = 0,
             matchedRowCount = selectedRows.size,
