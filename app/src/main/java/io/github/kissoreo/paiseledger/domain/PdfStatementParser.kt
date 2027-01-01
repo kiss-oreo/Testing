@@ -180,11 +180,17 @@ object PdfStatementParser {
         var layout: TableLayout? = null
         var pending: PendingTableRow? = null
         var order = 0
+        var openingBalancePaise: Long? = null
 
         fun finishPending() {
             val current = pending ?: return
             pending = null
-            if (current.skip) return
+            if (current.skip) {
+                // Opening balance is a reconciliation anchor, never an imported row.
+                current.amounts.filter { it.column == TableColumn.BALANCE }
+                    .singleOrNull()?.amount?.paise?.let { openingBalancePaise = it }
+                return
+            }
             val outcome = finishTableRow(current)
             outcome.transaction?.let(transactions::add)
             outcome.unreadable?.let(unreadable::add)
@@ -243,7 +249,13 @@ object PdfStatementParser {
             // Other lines are statement metadata, account headings, or footers.
         }
         finishPending()
-        return finishResult(bank, transactions, unreadable, checkBalances = true)
+        return finishResult(
+            bank,
+            transactions,
+            unreadable,
+            checkBalances = true,
+            initialBalancePaise = openingBalancePaise
+        )
     }
 
     private fun tableLayoutFromLine(line: PdfTextLine, bank: PdfBank): TableLayout? {
@@ -298,10 +310,12 @@ object PdfStatementParser {
         }
     }
 
-    private fun tableDatePrefix(line: PdfTextLine): Pair<LocalDate, String>? {
+    private fun tableDatePrefix(line: PdfTextLine): Pair<LocalDate?, String>? {
         val first = line.cells.minByOrNull { it.x } ?: return null
         val match = tableDatePrefix.find(first.text.trim()) ?: return null
-        val date = PdfMoneyParser.parseDate(match.groupValues[1]) ?: return null
+        // Keep date-like malformed rows as pending unreadable rows instead of
+        // treating them as continuations of the preceding transaction.
+        val date = PdfMoneyParser.parseDate(match.groupValues[1])
         return date to match.groupValues[1]
     }
 
@@ -661,25 +675,21 @@ object PdfStatementParser {
 
     private fun extractPhonePeName(raw: String, match: MatchResult): String? {
         val after = raw.substring(match.range.last + 1)
-        val lines = after.lines()
-        for (index in lines.indices) {
-            val candidate = lines[index].trim()
-            if (candidate.isEmpty()) continue
-            val cleaned = candidate
-                .split(Regex("(?i)\\b(?:DEBIT|CREDIT|Transaction\\s+ID|UTR)\\b|₹|\\bRs\\.?"))
-                .firstOrNull().orEmpty().trim(' ', ':', '-')
-            if (cleaned.isNotEmpty() && !isPhonePeMetadata(cleaned)) return cleaned
-            if (index == 0 && candidate.isNotEmpty()) return null
-            // A blank after the marker means the name is on the following line.
-        }
-        return null
+        // The first nonblank line is either the name or metadata. Never skip
+        // metadata and accidentally turn a later reference into a name.
+        val candidate = after.lines().firstOrNull { it.isNotBlank() }?.trim() ?: return null
+        if (isPhonePeMetadata(candidate)) return null
+        val cleaned = candidate
+            .split(Regex("(?i)\\b(?:DEBIT|CREDIT|Transaction\\s+ID|UTR)\\b|₹|\\bRs\\.?"))
+            .firstOrNull().orEmpty().trim(' ', ':', '-')
+        return cleaned.ifEmpty { null }
     }
 
     private fun isPhonePeMetadata(value: String): Boolean {
         val normalized = value.lowercase(Locale.ROOT)
-        return normalized.contains("transaction id") || normalized.contains("utr") ||
-            normalized.contains("debit") || normalized.contains("credit") ||
-            phoneAmountPattern.containsMatchIn(value)
+        return normalized.startsWith("transaction id") || normalized.startsWith("utr") ||
+            normalized.startsWith("debit") || normalized.startsWith("credit") ||
+            phoneAmountPattern.find(value)?.range?.first == 0
     }
 
     private fun looksLikePhonePeContent(text: String): Boolean {
@@ -695,11 +705,12 @@ object PdfStatementParser {
         bank: PdfBank,
         transactions: List<PdfImportTransaction>,
         unreadable: List<PdfUnreadableRow>,
-        checkBalances: Boolean
+        checkBalances: Boolean,
+        initialBalancePaise: Long? = null
     ): PdfStatementResult {
         var checked = transactions.sortedBy { it.order }
         val balanceWarnings = if (checkBalances) {
-            val (updated, warnings) = checkRunningBalances(checked)
+            val (updated, warnings) = checkRunningBalances(checked, initialBalancePaise)
             checked = updated
             warnings
         } else {
@@ -735,9 +746,12 @@ object PdfStatementParser {
     }
 
     private fun checkRunningBalances(
-        transactions: List<PdfImportTransaction>
+        transactions: List<PdfImportTransaction>,
+        initialBalancePaise: Long?
     ): Pair<List<PdfImportTransaction>, List<String>> {
-        if (transactions.size < 2) return transactions to emptyList()
+        if (transactions.isEmpty() ||
+            (transactions.size < 2 && initialBalancePaise == null)
+        ) return transactions to emptyList()
         val chronological = transactions.sortedWith(
             compareBy<PdfImportTransaction> { it.occurredOn?.toEpochDay() ?: Long.MIN_VALUE }
                 .thenBy { it.order }
@@ -756,7 +770,9 @@ object PdfStatementParser {
             candidates += chronological.withAllDateGroupsReversed(dateGroups)
         }
         val distinctCandidates = candidates.distinct()
-        val evaluated = distinctCandidates.map { sequence -> sequence to balanceMismatches(sequence) }
+        val evaluated = distinctCandidates.map { sequence ->
+            sequence to balanceMismatches(sequence, initialBalancePaise)
+        }
         val best = evaluated.minByOrNull { it.second.size } ?: return transactions to emptyList()
         if (best.second.isEmpty()) return transactions to emptyList()
         val badOrders = best.first.mapIndexedNotNull { index, transaction ->
@@ -777,19 +793,36 @@ object PdfStatementParser {
     }
 
     /** Returns indexes in the candidate sequence whose running balance does not reconcile. */
-    private fun balanceMismatches(sequence: List<PdfImportTransaction>): Set<Int> {
+    private fun balanceMismatches(
+        sequence: List<PdfImportTransaction>,
+        initialBalancePaise: Long?
+    ): Set<Int> {
         val mismatches = mutableSetOf<Int>()
+        fun signedAmount(transaction: PdfImportTransaction): Long = when (transaction.kind) {
+            TransactionKind.INCOME -> transaction.amountPaise
+            TransactionKind.EXPENSE -> -transaction.amountPaise
+        }
+
+        if (initialBalancePaise != null && sequence.isNotEmpty()) {
+            val first = sequence.first()
+            val firstBalance = first.balancePaise
+            if (firstBalance != null) {
+                val expected = try {
+                    Math.addExact(initialBalancePaise, signedAmount(first))
+                } catch (_: ArithmeticException) {
+                    mismatches += 0
+                    null
+                }
+                if (expected != null && expected != firstBalance) mismatches += 0
+            }
+        }
         for (index in 1 until sequence.size) {
             val previous = sequence[index - 1]
             val current = sequence[index]
             val previousBalance = previous.balancePaise ?: continue
             val currentBalance = current.balancePaise ?: continue
-            val signedAmount = when (current.kind) {
-                TransactionKind.INCOME -> current.amountPaise
-                TransactionKind.EXPENSE -> -current.amountPaise
-            }
             val expected = try {
-                Math.addExact(previousBalance, signedAmount)
+                Math.addExact(previousBalance, signedAmount(current))
             } catch (_: ArithmeticException) {
                 mismatches += index
                 continue

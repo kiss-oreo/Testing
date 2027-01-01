@@ -209,6 +209,45 @@ class PdfStatementParserTest {
     }
 
     @Test
+    fun `opening balance anchors checks without becoming a transaction`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    canaraHeader(1),
+                    row(40f, "15-01-2026" to 20f, "Opening Balance" to 100f, "₹100.00" to 500f),
+                    row(55f, "16-01-2026" to 20f, "Fake deposit" to 100f, "₹10.00" to 300f, "₹999.00" to 500f)
+                )
+            ),
+            PdfBank.CANARA
+        )
+
+        assertEquals(1, result.transactions.size)
+        assertTrue(result.unreadableRows.isEmpty())
+        assertEquals(1, result.balanceWarnings.size)
+        assertEquals(1, result.reviewRows().size)
+    }
+
+    @Test
+    fun `invalid calendar date stays unreadable for review`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    canaraHeader(1),
+                    row(40f, "31-02-2026" to 20f, "Fake bad date" to 100f, "₹10.00" to 300f, "₹90.00" to 500f)
+                )
+            ),
+            PdfBank.CANARA
+        )
+
+        assertTrue(result.transactions.isEmpty())
+        assertEquals(1, result.unreadableRows.size)
+        assertEquals("31-02-2026", result.unreadableRows.single().dateText)
+        assertFalse(result.reviewRows().single().included)
+    }
+
+    @Test
     fun `duplicate utr can be checked against saved references`() {
         val rows = listOf(
             CsvReviewRow(

@@ -37,6 +37,7 @@ object PdfMoneyParser {
     fun parseInrPaise(raw: String): Long? {
         var value = raw.trim()
             .replace("\u00a0", " ")
+            .replace('−', '-')
             .replace(Regex("\\s+"), "")
         if (value.isEmpty()) return null
 
