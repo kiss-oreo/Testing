@@ -108,6 +108,68 @@ class PdfStatementLayoutRegressionTest {
     }
 
     @Test
+    fun `axis merged debit balance and branch cell remains one expense`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    axisHeader(),
+                    row(35f, cell("15-01-2026", 20f), cell("Opening Balance", 160f), cell("10.00", 480f)),
+                    row(
+                        50f,
+                        cell("16-01-2026", 20f),
+                        cell("12345", 90f),
+                        cell("Fake debit", 160f),
+                        cell("2.00 8.00 1595", 300f, width = 200f)
+                    ),
+                    row(65f, cell("Closing Balance", 160f), cell("8.00", 480f))
+                )
+            ),
+            PdfBank.AXIS
+        )
+
+        assertEquals(1, result.transactions.size)
+        assertEquals(0, result.unreadableRows.size)
+        assertEquals(1, result.rowsFound)
+        assertEquals(1, result.rowsRead)
+        val transaction = result.transactions.single()
+        assertEquals(TransactionKind.EXPENSE, transaction.kind)
+        assertEquals(200L, transaction.amountPaise)
+        assertEquals(800L, transaction.balancePaise)
+        assertEquals(1_000L, result.reconciliation?.openingBalancePaise)
+        assertEquals(0L, result.reconciliation?.creditsPaise)
+        assertEquals(200L, result.reconciliation?.debitsPaise)
+        assertEquals(800L, result.reconciliation?.closingBalancePaise)
+        assertEquals(true, result.reconciliation?.matches)
+    }
+
+    @Test
+    fun `axis separate conflicting directional cells stay unreadable`() {
+        val result = PdfStatementParser.parse(
+            document(
+                page(
+                    1,
+                    axisHeader(),
+                    row(
+                        40f,
+                        cell("16-01-2026", 20f),
+                        cell("Fake ambiguous row", 160f),
+                        cell("2.00", 300f),
+                        cell("3.00", 380f),
+                        cell("8.00", 480f)
+                    )
+                )
+            ),
+            PdfBank.AXIS
+        )
+
+        assertEquals(0, result.transactions.size)
+        assertEquals(1, result.unreadableRows.size)
+        assertEquals(1, result.rowsFound)
+        assertEquals(0, result.rowsRead)
+    }
+
+    @Test
     fun `axis UPI row keeps payee and remark but not references or timestamp`() {
         val result = PdfStatementParser.parse(
             document(

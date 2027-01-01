@@ -25,7 +25,12 @@ internal object PdfTableParser {
         fun anchor(column: Column): Anchor? = anchors.firstOrNull { it.column == column }
     }
 
-    private data class Token(val text: String, val x: Float, val endX: Float) {
+    private data class Token(
+        val text: String,
+        val x: Float,
+        val endX: Float,
+        val sourceCell: Int = -1
+    ) {
         val center: Float get() = (x + endX) / 2f
     }
 
@@ -289,7 +294,7 @@ internal object PdfTableParser {
     }
 
     private fun lineInfo(line: PdfTextLine, layout: Layout, bank: PdfBank): LineInfo {
-        val assignments = assignTokens(tokenize(line), layout, bank)
+        val assignments = assignTokens(tokenize(line), layout, bank, line.cells)
         val grouped = assignments.groupBy({ it.first }, { it.second })
         val cells = grouped.mapValues { (_, tokens) ->
             val sorted = tokens.sortedBy { it.x }
@@ -348,15 +353,24 @@ internal object PdfTableParser {
     private fun assignTokens(
         tokens: List<Token>,
         layout: Layout,
-        bank: PdfBank
+        bank: PdfBank,
+        cells: List<PdfTextCell>
     ): List<Pair<Column?, Token>> {
         val orderedAnchors = layout.anchors.sortedBy { it.x }
+        val orderedTokens = tokens.sortedBy { it.x }
+        val baseColumns = orderedTokens.map { chooseColumn(it, layout, bank) }
+        val mergedColumns = mergedNumericColumns(orderedTokens, baseColumns, layout, cells)
         val usedNumericColumns = mutableSetOf<Column>()
-        return tokens.sortedBy { it.x }.map { token ->
-            var column = chooseColumn(token, layout, bank)
+        return orderedTokens.mapIndexed { index, token ->
+            val overridden = mergedColumns.containsKey(index)
+            var column = mergedColumns[index] ?: baseColumns[index]
             if (isNumericToken(token.text) && column.isNumericTableColumn()) {
                 val numericColumn = requireNotNull(column)
-                if (!usedNumericColumns.add(numericColumn)) {
+                if (overridden) {
+                    // A merged cell has already been assigned as a complete
+                    // sequence. Do not silently move a conflicting token.
+                    usedNumericColumns += numericColumn
+                } else if (!usedNumericColumns.add(numericColumn)) {
                     val currentX = layout.anchor(numericColumn)?.x
                     val next = orderedAnchors.firstOrNull { anchor ->
                         anchor.column.isNumericTableColumn() && anchor.column !in usedNumericColumns &&
@@ -370,6 +384,69 @@ internal object PdfTableParser {
             }
             column to token
         }
+    }
+
+    /**
+     * A PDF text adapter can return several right-aligned values in one cell.
+     * Their individual nearest-header assignments can then skip Balance and
+     * look like both Debit and Credit. Use the cell boundary and the table's
+     * numeric order to recover Amount + Balance + optional Init. Br. only for
+     * that merged cell; separate, ambiguous cells are left for review.
+     */
+    private fun mergedNumericColumns(
+        tokens: List<Token>,
+        baseColumns: List<Column?>,
+        layout: Layout,
+        cells: List<PdfTextCell>
+    ): Map<Int, Column> {
+        val entriesByCell = tokens.mapIndexedNotNull { index, token ->
+            val column = baseColumns[index]
+            if (token.sourceCell >= 0 && isNumericToken(token.text) &&
+                column.isNumericTableColumn()
+            ) {
+                token.sourceCell to (index to column)
+            } else {
+                null
+            }
+        }.groupBy({ it.first }, { it.second })
+        val result = mutableMapOf<Int, Column>()
+        entriesByCell.forEach { (cellIndex, entries) ->
+            if (entries.size !in 2..3) return@forEach
+            val indices = entries.map { it.first }
+            if (indices != (indices.first..indices.last).toList()) return@forEach
+            val cell = cells.getOrNull(cellIndex) ?: return@forEach
+            val balanceAnchor = layout.anchor(Column.BALANCE) ?: return@forEach
+            val contentEnd = max(cell.endX, tokens[indices.last()].endX)
+            // A merged amount/balance cell must reach the Balance header. This
+            // prevents two ordinary directional cells from being reinterpreted.
+            if (contentEnd < balanceAnchor.x - 2f) return@forEach
+            val base = entries.map { it.second }
+            val directional = base.firstOrNull { it.isDirectional() } ?: return@forEach
+            if (!base.first().isDirectional()) return@forEach
+            val directionalAnchor = layout.anchor(directional) ?: return@forEach
+            if (directionalAnchor.x >= balanceAnchor.x) return@forEach
+            // Geometry must not require jumping backwards through the table.
+            if (base.zipWithNext().any { (left, right) ->
+                val leftAnchor = layout.anchor(requireNotNull(left))
+                val rightAnchor = layout.anchor(requireNotNull(right))
+                leftAnchor == null || rightAnchor == null || rightAnchor.x < leftAnchor.x
+            }) return@forEach
+            val branchAnchor = layout.anchor(Column.BRANCH)
+            val sequence = when (entries.size) {
+                2 -> listOf(directional, Column.BALANCE)
+                3 -> {
+                    if (branchAnchor == null || branchAnchor.x <= balanceAnchor.x) {
+                        return@forEach
+                    }
+                    listOf(directional, Column.BALANCE, Column.BRANCH)
+                }
+                else -> return@forEach
+            }
+            sequence.forEachIndexed { offset, column ->
+                result[indices[offset]] = column
+            }
+        }
+        return result
     }
 
     private fun chooseColumn(token: Token, layout: Layout, bank: PdfBank): Column? {
@@ -596,11 +673,39 @@ internal object PdfTableParser {
 
     private fun tokenize(line: PdfTextLine): List<Token> {
         val fromGlyphs = tokenizeGlyphs(line.glyphs)
-        return if (fromGlyphs.isNotEmpty()) fromGlyphs else tokenizeCells(line.cells)
+        return if (fromGlyphs.isNotEmpty()) {
+            fromGlyphs.map { token ->
+                token.copy(sourceCell = sourceCell(token, line.cells))
+            }
+        } else {
+            tokenizeCells(line.cells)
+        }
     }
 
-    private fun tokenizeCells(cells: List<PdfTextCell>): List<Token> = cells.sortedBy { it.x }
-        .flatMap { cell -> splitText(cell.text, cell.x, max(cell.endX - cell.x, 1f)) }
+    private fun sourceCell(token: Token, cells: List<PdfTextCell>): Int {
+        val containing = cells.mapIndexedNotNull { index, cell ->
+            if (token.x >= cell.x - 1f && token.endX <= cell.endX + 1f) index else null
+        }
+        if (containing.isNotEmpty()) {
+            return containing.minByOrNull { index ->
+                cells[index].endX - cells[index].x
+            } ?: -1
+        }
+        return cells.mapIndexedNotNull { index, cell ->
+            if (token.center >= cell.x - 1f && token.center <= cell.endX + 1f) {
+                index to cell.x
+            } else {
+                null
+            }
+        }.maxByOrNull { it.second }?.first ?: -1
+    }
+
+    private fun tokenizeCells(cells: List<PdfTextCell>): List<Token> = cells
+        .mapIndexed { index, cell -> index to cell }
+        .sortedBy { it.second.x }
+        .flatMap { (index, cell) ->
+            splitText(cell.text, cell.x, max(cell.endX - cell.x, 1f), index)
+        }
 
     private fun tokenizeGlyphs(glyphs: List<PdfGlyph>): List<Token> {
         if (glyphs.isEmpty()) return emptyList()
@@ -640,14 +745,20 @@ internal object PdfTableParser {
         return result
     }
 
-    private fun splitText(text: String, x: Float, width: Float): List<Token> {
+    private fun splitText(
+        text: String,
+        x: Float,
+        width: Float,
+        sourceCell: Int = -1
+    ): List<Token> {
         if (text.isBlank()) return emptyList()
         val characterWidth = width / text.length.coerceAtLeast(1)
         return Regex("""\S+""").findAll(text).map { match ->
             Token(
                 text = match.value,
                 x = x + match.range.first * characterWidth,
-                endX = x + (match.range.last + 1) * characterWidth
+                endX = x + (match.range.last + 1) * characterWidth,
+                sourceCell = sourceCell
             )
         }.toList()
     }
