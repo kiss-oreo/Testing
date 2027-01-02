@@ -74,6 +74,52 @@ class PdfStatementImporterTest {
     }
 
     @Test
+    fun `made up Axis PDF reads 162 merged multiline rows`() {
+        val items = mutableListOf(
+            Triple("Tran Date", 20f, 7000f),
+            Triple("Chq No", 90f, 7000f),
+            Triple("Particulars", 160f, 7000f),
+            Triple("Debit", 300f, 7000f),
+            Triple("Credit", 380f, 7000f),
+            Triple("Balance", 450f, 7000f),
+            Triple("Init. Br.", 520f, 7000f),
+            Triple("15-01-2026", 20f, 6960f),
+            Triple("Opening Balance", 160f, 6960f),
+            Triple(".00", 450f, 6960f)
+        )
+        repeat(162) { index ->
+            val y = 6920f - index * 40f
+            val balance = fakeAmount((index + 1) * 1_019L)
+            items += Triple("Fake merchant", 160f, y)
+            items += Triple("remark line one", 160f, y - 8f)
+            items += Triple("16-01-2026", 20f, y - 16f)
+            items += Triple("12345", 90f, y - 16f)
+            items += Triple("remark line two", 160f, y - 16f)
+            items += Triple("10.19 $balance 1595", 380f, y - 16f)
+        }
+        items += Triple("Closing Balance", 160f, 440f)
+        items += Triple("1650.78", 450f, 440f)
+
+        val result = importer.parse(madeUpPositionedPdf(*items.toTypedArray()))
+
+        assertEquals(162, result.transactions.size)
+        assertEquals(0, result.unreadableRows.size)
+        assertEquals(162, result.rowsFound)
+        assertEquals(162, result.rowsRead)
+        assertEquals(0, result.rowsUnreadable)
+        assertEquals(165_078L, result.reconciliation?.creditsPaise)
+        assertEquals(0L, result.reconciliation?.debitsPaise)
+        assertEquals(165_078L, result.reconciliation?.closingBalancePaise)
+        assertEquals(true, result.reconciliation?.matches)
+        assertTrue(result.transactions.all { transaction ->
+            transaction.description.contains("Fake merchant") &&
+                transaction.description.contains("remark line one") &&
+                transaction.description.contains("remark line two") &&
+                !transaction.description.contains("1595")
+        })
+    }
+
+    @Test
     fun `made up Canara PDF excludes client and balance metadata`() {
         val result = importer.parse(madeUpCanaraMetadataPdf())
 
@@ -177,10 +223,17 @@ class PdfStatementImporterTest {
         Triple("Phone: 9876543210", 100f, 555f)
     )
 
+    private fun fakeAmount(paise: Long): String {
+        val rupees = paise / 100L
+        val fraction = (paise % 100L).toString().padStart(2, '0')
+        return "$rupees.$fraction"
+    }
+
     private fun madeUpPositionedPdf(vararg items: Triple<String, Float, Float>): ByteArray {
         val document = PDDocument()
         try {
-            val page = PDPage(PDRectangle(792f, 612f))
+            val pageHeight = maxOf(612f, items.maxOf { it.third } + 100f)
+            val page = PDPage(PDRectangle(792f, pageHeight))
             document.addPage(page)
             val stream = PDPageContentStream(document, page)
             val font = PDType1Font.HELVETICA
