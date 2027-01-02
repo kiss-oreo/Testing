@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
+import io.github.kissoreo.paiseledger.domain.CategoryMatchReason
 import io.github.kissoreo.paiseledger.domain.CategoryNameDraft
 import io.github.kissoreo.paiseledger.domain.CategoryNameRules
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionOrigin
@@ -46,7 +47,6 @@ import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvImportState
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvReviewRules
-import io.github.kissoreo.paiseledger.domain.InrMoney
 import io.github.kissoreo.paiseledger.domain.LedgerDates
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.time.LocalDate
@@ -61,6 +61,7 @@ fun CsvImportScreen(
     categories: List<CategoryEntity>,
     modelReady: Boolean,
     onPickFile: () -> Unit,
+    onPickPdf: () -> Unit,
     onSuggestCategories: () -> Unit,
     onSuggestCategoryNames: () -> Unit,
     onUpdateCategoryName: (String, String) -> Unit,
@@ -74,7 +75,12 @@ fun CsvImportScreen(
     onRemove: (Int) -> Unit,
     onCategorySelected: (Int, Long?) -> Unit,
     onAcceptAi: (Int) -> Unit,
+    onAcceptAll: () -> Unit,
+    onConfirmAcceptAll: () -> Unit,
+    onCancelAcceptAll: () -> Unit,
     onApplyCategoryToSelected: (Long) -> Unit,
+    onApplyCategoryToSameShop: () -> Unit,
+    onCancelSameShopCategory: () -> Unit,
     onAddCategory: (String) -> Unit,
     onSave: () -> Unit,
     onClear: () -> Unit
@@ -84,6 +90,7 @@ fun CsvImportScreen(
     var newCategoryError by remember { mutableStateOf<String?>(null) }
     var editingRow by remember { mutableStateOf<CsvReviewRow?>(null) }
     val includedCount = state.rows.count { it.included }
+    val unreadableCount = state.rows.count { it.unreadable }
     val missingCategoryRows = CsvCategoryRules.missingCategoryRows(state.rows)
     val aiConfirmationRows = CsvCategoryRules.aiConfirmationRows(state.rows)
     val invalidRows = CsvReviewRules.invalidRows(state.rows)
@@ -101,9 +108,9 @@ fun CsvImportScreen(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { Text("Import bank CSV", style = MaterialTheme.typography.headlineMedium) }
+        item { Text("Import bank statements", style = MaterialTheme.typography.headlineMedium) }
         item {
-            Text("Choose a CSV from your device. Nothing is saved until you review and confirm.")
+            Text("Choose a CSV or Canara, Axis, or PhonePe PDF. Offline and INR only. Nothing is saved until you review and confirm.")
         }
         item {
             Button(
@@ -112,7 +119,17 @@ fun CsvImportScreen(
                     !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another file")
+                Text(if (state.rows.isEmpty()) "Choose CSV file" else "Choose another CSV")
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = onPickPdf,
+                enabled = !state.isLoading && !state.isSaving && !state.isSuggesting &&
+                    !state.isApplyingCategoryNames && state.categoryNameDraft == null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (state.rows.isEmpty()) "Choose PDF statement" else "Choose another PDF")
             }
         }
         if (state.isLoading || state.isSaving || state.isSuggesting ||
@@ -127,7 +144,7 @@ fun CsvImportScreen(
                             state.isSaving -> "Saving reviewed rows…"
                             state.isApplyingCategoryNames -> "Confirming category names…"
                             state.isSuggesting -> "Suggesting categories on device…"
-                            else -> "Reading CSV…"
+                            else -> "Reading statement…"
                         }
                     )
                 }
@@ -155,9 +172,15 @@ fun CsvImportScreen(
         if (state.rows.isNotEmpty()) {
             item {
                 Text(
-                    "Review ${state.rows.size} rows; $includedCount selected",
+                    "Rows found: ${state.rowsFound ?: state.rows.size} • " +
+                        "Read: ${state.rowsRead ?: (state.rows.size - unreadableCount)} • " +
+                        "Unreadable: ${state.rowsUnreadable ?: unreadableCount}\n" +
+                        "Review ${state.rows.size} rows; $includedCount selected",
                     style = MaterialTheme.typography.titleMedium
                 )
+            }
+            state.balanceCheckMessage?.let { message ->
+                item { Text(message, style = MaterialTheme.typography.bodySmall) }
             }
             item { Text("Duplicate flags are warnings, not automatic deletions.") }
             if (missingCategoryRows.isNotEmpty()) {
@@ -171,7 +194,7 @@ fun CsvImportScreen(
             if (invalidRows.isNotEmpty()) {
                 item {
                     Text(
-                        "Positive amount and description needed for row(s): ${invalidRows.joinToString()}",
+                        "Valid amount, date, and description needed for row(s): ${invalidRows.joinToString()}",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -179,7 +202,7 @@ fun CsvImportScreen(
             if (aiConfirmationRows.isNotEmpty()) {
                 item {
                     Text(
-                        "Accept or edit AI - check for row(s): ${aiConfirmationRows.joinToString()}",
+                        "Accept or edit pending suggestion for row(s): ${aiConfirmationRows.joinToString()}",
                         color = MaterialTheme.colorScheme.error
                     )
                 }
@@ -229,7 +252,19 @@ fun CsvImportScreen(
                 Text("Selected rows means Included. You can override any row's category afterwards.")
             }
             item {
-                Text("Suggestions are drafts only. AI - check needs one tap to accept; you can override any row afterwards.")
+                Text("Suggestions are drafts only. similar and AI - check need one tap to accept; you can override any row afterwards.")
+            }
+            if (aiConfirmationRows.isNotEmpty()) {
+                item {
+                    Button(
+                        onClick = onAcceptAll,
+                        enabled = !state.isSaving && !state.isSuggesting &&
+                            !state.isApplyingCategoryNames && state.categoryNameDraft == null,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Accept all")
+                    }
+                }
             }
             item {
                 Button(
@@ -244,9 +279,9 @@ fun CsvImportScreen(
             item {
                 Text(
                     if (modelReady) {
-                        "Existing-category suggestions use history and keywords first, then only existing categories; nothing saves automatically."
+                        "Best match: same-shop history, similar history, built-in offline words, then AI. Nothing saves automatically."
                     } else {
-                        "History and keyword drafts work now. Load a model on the AI tab for unresolved rows."
+                        "History, similar review, and built-in offline words work now. Load a model for unresolved rows."
                     }
                 )
             }
@@ -262,7 +297,7 @@ fun CsvImportScreen(
             }
             item {
                 Text(
-                    "Name suggestions propose new or existing names for review. Tick, rename, merge, or remove them before creating anything. Keyword rules run first; AI is used only for leftover rows."
+                    "Name suggestions propose new or existing names for review. Tick, rename, merge, or remove them before creating anything. History, similar review, and built-in words precede AI; similar always needs acceptance."
                 )
             }
 
@@ -312,6 +347,7 @@ fun CsvImportScreen(
                     onClick = onSave,
                     enabled = includedCount > 0 && missingCategoryRows.isEmpty() &&
                         aiConfirmationRows.isEmpty() && invalidRows.isEmpty() &&
+                        state.acceptAllDraft == null && state.sameShopCategoryDraft == null &&
                         !state.isSaving && !state.isSuggesting && !state.isApplyingCategoryNames && state.categoryNameDraft == null,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -325,12 +361,63 @@ fun CsvImportScreen(
             }
         } else if (!state.isLoading) {
             item {
-                Text("Supported layouts include date, description, amount, debit/credit, and Dr/Cr columns.")
+                Text("CSV layouts and positioned-text Canara, Axis, and PhonePe PDF statements are supported. Google Pay is not enabled yet.")
             }
             item {
                 Text("Indian rupees only. Import text such as UPI, IMPS and NEFT stays in the narration.")
             }
         }
+    }
+
+    state.sameShopCategoryDraft?.let { draft ->
+        val categoryName = categories.firstOrNull { it.id == draft.categoryId }?.name
+            ?: "the chosen category"
+        AlertDialog(
+            onDismissRequest = onCancelSameShopCategory,
+            title = { Text("Apply to the same shop?") },
+            text = {
+                Text(
+                    "Apply $categoryName to ${draft.rowNumbers.size} other row(s) named " +
+                        "${draft.shopName}? Transaction IDs and UTRs are ignored. " +
+                        "Excluded and unreadable rows will not change."
+                )
+            },
+            confirmButton = {
+                Button(onClick = onApplyCategoryToSameShop) {
+                    Text("Apply to same shop")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelSameShopCategory) {
+                    Text("Keep only this row")
+                }
+            }
+        )
+    }
+
+    state.acceptAllDraft?.let { draft ->
+        val confirmationList = draft.proposals.joinToString("\n") { proposal ->
+            val categoryName = categories.firstOrNull { it.id == proposal.categoryId }?.name
+                ?: "Category unavailable"
+            "Row ${proposal.rowNumber} • ${proposal.shopName} → $categoryName (${proposal.reason.label})"
+        }
+        AlertDialog(
+            onDismissRequest = onCancelAcceptAll,
+            title = { Text("Accept all category guesses?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Confirm each row below. Transaction IDs and UTRs are not shop keys.")
+                    Text(confirmationList)
+                    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onConfirmAcceptAll) { Text("Accept all") }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancelAcceptAll) { Text("Cancel") }
+            }
+        )
     }
 
     val activeEditingRow = editingRow?.let { draft ->
@@ -488,12 +575,14 @@ private fun CsvReviewEditorDialog(
 ) {
     val context = LocalContext.current
     var amount by remember(row.rowNumber) {
-        mutableStateOf(InrMoney.format(row.transaction.amountPaise))
+        mutableStateOf(row.displayAmountText)
     }
     var kind by remember(row.rowNumber) { mutableStateOf(row.transaction.kind) }
-    var date by remember(row.rowNumber) { mutableStateOf(row.transaction.occurredOn) }
+    var date by remember(row.rowNumber) {
+        mutableStateOf(if (row.unreadable) LocalDate.now() else row.transaction.occurredOn)
+    }
     var dateText by remember(row.rowNumber) {
-        mutableStateOf(LedgerDates.format(row.transaction.occurredOn))
+        mutableStateOf(row.displayDateText)
     }
     var description by remember(row.rowNumber) {
         mutableStateOf(row.transaction.description)
@@ -628,15 +717,35 @@ private fun CsvReviewCard(
                 Text("Possible duplicate", color = MaterialTheme.colorScheme.error)
             }
             Text(row.transaction.description, style = MaterialTheme.typography.titleMedium)
-            val prefix = if (row.transaction.kind == TransactionKind.INCOME) "+" else "-"
-            Text(
-                "${LedgerDates.format(row.transaction.occurredOn)} • " +
-                    prefix + InrMoney.format(row.transaction.amountPaise)
-            )
-            val aiProposal = row.aiProposal
-            if (row.isAiCheck) {
+            val references = listOfNotNull(
+                row.transactionId?.let { "Transaction ID: $it" },
+                row.reference?.let { "UTR: $it" }
+            ).joinToString(" • ")
+            if (references.isNotEmpty()) {
+                Text(references, style = MaterialTheme.typography.bodySmall)
+            }
+            if (row.unreadable) {
                 Text(
-                    "AI - check",
+                    "Unreadable row: edit the extracted fields before including it.",
+                    color = MaterialTheme.colorScheme.error
+                )
+                Text("Date: ${row.displayDateText.ifBlank { "not readable" }}")
+                Text("Amount: ${row.displayAmountText.ifBlank { "not readable" }}")
+            } else {
+                val prefix = if (row.transaction.kind == TransactionKind.INCOME) "+" else "-"
+                Text("${row.displayDateText} • $prefix${row.displayAmountText}")
+            }
+            row.warning?.let {
+                Text(it, color = MaterialTheme.colorScheme.error)
+            }
+            row.matchReason?.let { reason ->
+                Text("Match: ${reason.label}", style = MaterialTheme.typography.bodySmall)
+            }
+            val aiProposal = row.aiProposal
+            val pendingReason = row.matchReason ?: CategoryMatchReason.AI_CHECK
+            if ((row.isAiCheck || row.isPendingProposal) && !row.unreadable) {
+                Text(
+                    pendingReason.label,
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleSmall
                 )
@@ -651,7 +760,13 @@ private fun CsvReviewCard(
                         enabled = enabled && proposedCategory != null,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Accept AI - check")
+                        Text(
+                            if (pendingReason == CategoryMatchReason.SIMILAR) {
+                                "Accept similar"
+                            } else {
+                                "Accept AI - check"
+                            }
+                        )
                     }
                 } else {
                     Text(
@@ -664,12 +779,16 @@ private fun CsvReviewCard(
                 categories = categories,
                 selectedId = row.categoryId,
                 onSelected = onCategorySelected,
-                placeholder = if (row.isAiCheck) "AI - check" else "Unsure",
-                enabled = enabled
+                placeholder = if (row.isAiCheck || row.isPendingProposal) {
+                    pendingReason.label
+                } else {
+                    "Unsure"
+                },
+                enabled = enabled && !row.unreadable
             )
             if (aiProposal != null) {
                 Text(
-                    "Accept or edit AI - check before saving row ${row.rowNumber}.",
+                    "Accept or edit ${pendingReason.label} before saving row ${row.rowNumber}.",
                     color = MaterialTheme.colorScheme.error
                 )
             } else if (CsvCategoryRules.needsCategory(row) && !row.isAiCheck) {

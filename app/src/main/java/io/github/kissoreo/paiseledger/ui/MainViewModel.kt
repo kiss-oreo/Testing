@@ -11,12 +11,17 @@ import io.github.kissoreo.paiseledger.data.local.LocalModelFileException
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileInspector
 import io.github.kissoreo.paiseledger.data.local.LocalModelFileMetadata
 import io.github.kissoreo.paiseledger.data.local.LocalModelManager
+import io.github.kissoreo.paiseledger.data.local.PdfStatementImporter
 import io.github.kissoreo.paiseledger.data.local.KeywordRuleStore
 import io.github.kissoreo.paiseledger.data.local.BudgetEntity
 import io.github.kissoreo.paiseledger.data.local.CategoryEntity
 import io.github.kissoreo.paiseledger.data.local.TransactionEntity
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
 import io.github.kissoreo.paiseledger.domain.CategoryHistory
+import io.github.kissoreo.paiseledger.domain.CategoryMatchReason
+import io.github.kissoreo.paiseledger.domain.CategoryNameDraft
+import io.github.kissoreo.paiseledger.domain.CategoryNameProposal
+import io.github.kissoreo.paiseledger.domain.CategoryNameRules
 import io.github.kissoreo.paiseledger.domain.CategoryNameSuggestionInference
 import io.github.kissoreo.paiseledger.domain.CategoryRules
 import io.github.kissoreo.paiseledger.domain.CategorySuggestionException
@@ -38,6 +43,9 @@ import io.github.kissoreo.paiseledger.domain.INR
 import io.github.kissoreo.paiseledger.domain.KeywordCategoryRule
 import io.github.kissoreo.paiseledger.domain.KeywordCategoryRules
 import io.github.kissoreo.paiseledger.domain.KeywordRuleException
+import io.github.kissoreo.paiseledger.domain.PdfImportException
+import io.github.kissoreo.paiseledger.domain.PdfParseException
+import io.github.kissoreo.paiseledger.domain.ShopNameMatcher
 import io.github.kissoreo.paiseledger.domain.TextMatcher
 import io.github.kissoreo.paiseledger.domain.TransactionKind
 import java.io.IOException
@@ -101,6 +109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val keywordRuleStore = KeywordRuleStore(application)
     private val modelFileInspector = LocalModelFileInspector(application)
     private val modelManager = LocalModelManager(application)
+    private val pdfStatementImporter = PdfStatementImporter(application)
     private val categoryInference = CategorySuggestionInference { prompt, grammar ->
         modelManager.completeCategory(prompt, grammar)
     }
@@ -121,6 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _keywordRules = MutableStateFlow(keywordRuleStore.load())
     private var modelOperation: Job? = null
     private var csvExistingTransactions: List<CsvTransaction> = emptyList()
+    private var csvExistingReferences: Set<String> = emptySet()
 
     val message: StateFlow<String?> = _message.asStateFlow()
     val csvImportState: StateFlow<CsvImportState> = _csvImport.asStateFlow()
@@ -236,7 +246,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             try {
-                transactionDao.update(transaction)
+                // Saving an explicit transaction edit is a manual category choice,
+                // even when the original row came from an automatic fill.
+                transactionDao.update(transaction.copy(categoryConfirmed = true))
                 _message.value = null
             } catch (_: Exception) {
                 _message.value = "Could not update the transaction. Please try again."
@@ -347,19 +359,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _csvImport.value = CsvImportState(isLoading = true)
             try {
                 val parsed = withContext(Dispatchers.IO) { CsvParser.parse(content) }
-                val existing = transactionDao.observeAll().first().map { transaction ->
-                    CsvTransaction(
-                        amountPaise = transaction.amountPaise,
-                        currency = transaction.currency,
-                        kind = transaction.kind,
-                        description = transaction.description,
-                        occurredOn = transaction.occurredOn
-                    )
-                }
+                val (existing, existingReferences) = readExistingCsvTransactions()
                 csvExistingTransactions = existing
+                csvExistingReferences = existingReferences
                 _csvImport.value = CsvImportState(
-                    rows = CsvDuplicates.mark(parsed, existing)
+                    rows = CsvDuplicates.mark(parsed, existing, existingReferences),
+                    rowsFound = parsed.size,
+                    rowsRead = parsed.count { !it.unreadable },
+                    rowsUnreadable = parsed.count { it.unreadable }
                 )
+                // Best-match drafts are prepared immediately after a successful
+                // review load; saving still requires the explicit review action.
+                suggestCsvCategories(automatic = true)
             } catch (error: CsvParseException) {
                 _csvImport.value = CsvImportState(error = error.message ?: "Could not parse CSV.")
             } catch (_: Exception) {
@@ -368,6 +379,89 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    /**
+     * Loads a PDF without retaining its bytes or password in review state. The
+     * CharArray is wiped in finally; the temporary String is also dropped.
+     */
+    fun loadPdf(bytes: ByteArray, password: CharArray? = null) {
+        if (_csvImport.value.isApplyingCategoryNames) {
+            password?.fill('\u0000')
+            bytes.fill(0.toByte())
+            return
+        }
+        viewModelScope.launch {
+            _csvImport.value = CsvImportState(isLoading = true)
+            var temporaryPassword: String? = null
+            try {
+                temporaryPassword = password?.concatToString()
+                val parsed = withContext(Dispatchers.IO) {
+                    pdfStatementImporter.parse(bytes, temporaryPassword)
+                }
+                val (existing, existingReferences) = readExistingCsvTransactions()
+                csvExistingTransactions = existing
+                csvExistingReferences = existingReferences
+                val rows = parsed.reviewRows()
+                _csvImport.value = CsvImportState(
+                    rows = CsvDuplicates.mark(rows, existing, existingReferences),
+                    rowsFound = parsed.rowsFound,
+                    rowsRead = parsed.rowsRead,
+                    rowsUnreadable = parsed.rowsUnreadable,
+                    balanceCheckMessage = parsed.reconciliation?.displayText()
+                        ?: "Balance check: not available for this statement.",
+                    suggestionMessage = buildString {
+                        append("Rows found across all pages: ${parsed.rowsFound}; read: ${parsed.rowsRead}; unreadable: ${parsed.rowsUnreadable}. ")
+                        append("Review ${rows.size} PDF row(s). Nothing is saved until you confirm.")
+                        if (parsed.unreadableRows.isNotEmpty()) {
+                            append(" Unreadable rows remain excluded until reviewed.")
+                        }
+                        parsed.reconciliation?.let { append(" ${it.displayText()}") }
+                        if (parsed.balanceWarnings.isNotEmpty()) {
+                            append(" Running-balance warnings need review.")
+                        }
+                        if (parsed.duplicateWarnings.isNotEmpty()) {
+                            append(" Possible duplicate UTR(s) are flagged.")
+                        }
+                    }
+                )
+                suggestCsvCategories(automatic = true)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: PdfImportException) {
+                _csvImport.value = CsvImportState(error = error.message ?: "Could not read the PDF.")
+            } catch (error: PdfParseException) {
+                _csvImport.value = CsvImportState(error = error.message ?: "Could not parse the PDF.")
+            } catch (_: Exception) {
+                _csvImport.value = CsvImportState(
+                    error = "Could not read the PDF. Check the file and try again."
+                )
+            } finally {
+                temporaryPassword = null
+                password?.fill('\u0000')
+                bytes.fill(0.toByte())
+            }
+        }
+    }
+
+    private suspend fun readExistingCsvTransactions(): Pair<List<CsvTransaction>, Set<String>> {
+        val entities = transactionDao.observeAll().first()
+        val transactions = entities.map { transaction ->
+            CsvTransaction(
+                amountPaise = transaction.amountPaise,
+                currency = transaction.currency,
+                kind = transaction.kind,
+                description = transaction.description,
+                occurredOn = transaction.occurredOn
+            )
+        }
+        val references = entities.flatMap { transaction ->
+            listOfNotNull(
+                CsvDuplicates.extractUtr(transaction.description),
+                CsvDuplicates.extractUtr(transaction.note)
+            )
+        }.mapNotNull { CsvDuplicates.normalizeUtr(it) }.toSet()
+        return transactions to references
     }
 
     fun setCsvImportError(error: String) {
@@ -381,6 +475,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             rows = _csvImport.value.rows.map { row ->
                 if (row.rowNumber == rowNumber) row.copy(included = included) else row
             },
+            sameShopCategoryDraft = null,
+            acceptAllDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -390,8 +486,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCsvRowCategory(rowNumber: Int, categoryId: Long?) {
         if (_csvImport.value.isApplyingCategoryNames) return
-        _csvImport.value = _csvImport.value.copy(
-            rows = CsvCategoryRules.assign(_csvImport.value.rows, rowNumber, categoryId),
+        val current = _csvImport.value
+        val rows = CsvCategoryRules.assign(current.rows, rowNumber, categoryId)
+        val sameShopDraft = CsvCategoryRules.sameShopCategoryOffer(
+            rows,
+            rowNumber,
+            categoryId
+        )
+        _csvImport.value = current.copy(
+            rows = rows,
+            sameShopCategoryDraft = sameShopDraft,
+            acceptAllDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -399,28 +504,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    /** Accepts one AI - check proposal; saving still requires the explicit Save button. */
+    /** Applies a category only after the user confirms the same-shop offer. */
+    fun applyCsvCategoryToSameShop() {
+        val current = _csvImport.value
+        val draft = current.sameShopCategoryDraft ?: return
+        _csvImport.value = current.copy(
+            rows = CsvCategoryRules.applyToSameShop(current.rows, draft),
+            sameShopCategoryDraft = null,
+            acceptAllDraft = null,
+            suggestionMessage = "Applied the category to ${draft.rowNumbers.size} other same-shop row(s). Review and save explicitly.",
+            error = null
+        )
+    }
+
+    fun cancelCsvSameShopCategory() {
+        _csvImport.value = _csvImport.value.copy(sameShopCategoryDraft = null)
+    }
+
+    /** Accepts one similar/AI proposal; saving still requires the explicit Save button. */
     fun acceptCsvAiSuggestion(rowNumber: Int) {
         if (_csvImport.value.isApplyingCategoryNames) return
         val current = _csvImport.value
         val row = current.rows.firstOrNull { it.rowNumber == rowNumber } ?: return
         val proposal = row.aiProposal ?: return
         val categoryId = proposal.categoryId
+        val reason = row.matchReason ?: CategoryMatchReason.AI_CHECK
         if (categoryChoices().none { it.id == categoryId }) {
             _csvImport.value = current.copy(
-                error = "That AI category no longer exists. Choose another category."
+                error = "That ${reason.label} category no longer exists. Choose another category."
             )
             return
         }
         _csvImport.value = current.copy(
             rows = CsvCategoryRules.acceptAiProposal(current.rows, rowNumber),
+            sameShopCategoryDraft = null,
+            acceptAllDraft = null,
             error = null,
             suggestionError = null,
-            suggestionMessage = "AI - check accepted for row $rowNumber. Review and save explicitly.",
+            suggestionMessage = "${reason.label} accepted for row $rowNumber. Review and save explicitly.",
             categoryNameDraft = null,
             categoryNameError = null,
             categoryNameMessage = null
         )
+    }
+
+    /** Opens an explicit confirmation list for every pending similar/AI guess. */
+    fun prepareCsvAcceptAll() {
+        val current = _csvImport.value
+        val draft = CsvCategoryRules.acceptAllOffer(current.rows) ?: return
+        _csvImport.value = current.copy(
+            acceptAllDraft = draft,
+            sameShopCategoryDraft = null,
+            error = null
+        )
+    }
+
+    fun confirmCsvAcceptAll() {
+        val current = _csvImport.value
+        val draft = current.acceptAllDraft ?: return
+        val validIds = categoryChoices().map { it.id }.toSet()
+        if (draft.proposals.any { it.categoryId !in validIds }) {
+            _csvImport.value = current.copy(
+                error = "A proposed category no longer exists. Review the rows again."
+            )
+            return
+        }
+        val rowNumbers = draft.proposals.map { it.rowNumber }.toSet()
+        _csvImport.value = current.copy(
+            rows = CsvCategoryRules.acceptProposals(current.rows, rowNumbers),
+            acceptAllDraft = null,
+            sameShopCategoryDraft = null,
+            error = null,
+            suggestionError = null,
+            suggestionMessage = "Accepted ${rowNumbers.size} proposed category(s). Review and save explicitly."
+        )
+    }
+
+    fun cancelCsvAcceptAll() {
+        _csvImport.value = _csvImport.value.copy(acceptAllDraft = null)
     }
 
     /** Applies a reviewed edit in memory and returns a safe validation message, if any. */
@@ -449,13 +610,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ).copy(
                 categoryId = categoryId,
                 included = included,
-                // Editing invalidates an unconfirmed AI result; it is not learned.
+                // Editing invalidates an unconfirmed result; the new category is
+                // an explicit manual choice and may be learned on save.
                 aiProposal = null,
-                aiCheck = false
+                aiCheck = false,
+                matchReason = null,
+                learnCategory = categoryId != null
             )
             val rows = current.rows.map { if (it.rowNumber == rowNumber) edited else it }
+            val rechecked = CsvDuplicates.recheck(
+                rows,
+                csvExistingTransactions,
+                csvExistingReferences
+            )
+            val sameShopDraft = CsvCategoryRules.sameShopCategoryOffer(
+                rechecked,
+                rowNumber,
+                categoryId
+            )
             _csvImport.value = current.copy(
-                rows = CsvDuplicates.recheck(rows, csvExistingTransactions),
+                rows = rechecked,
+                sameShopCategoryDraft = sameShopDraft,
+                acceptAllDraft = null,
                 error = null,
                 suggestionError = null,
                 suggestionMessage = null,
@@ -481,6 +657,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _csvImport.value = _csvImport.value.copy(
             rows = CsvCategoryRules.applyToSelected(_csvImport.value.rows, categoryId),
+            sameShopCategoryDraft = null,
+            acceptAllDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -521,8 +699,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _csvImport.value = current.copy(
             rows = CsvDuplicates.recheck(
                 current.rows.filterNot { it.rowNumber == rowNumber },
-                csvExistingTransactions
+                csvExistingTransactions,
+                csvExistingReferences
             ),
+            sameShopCategoryDraft = null,
+            acceptAllDraft = null,
             error = null,
             categoryNameDraft = null,
             categoryNameError = null,
@@ -533,11 +714,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearCsvImport() {
         if (_csvImport.value.isApplyingCategoryNames) return
         csvExistingTransactions = emptyList()
+        csvExistingReferences = emptySet()
         _csvImport.value = CsvImportState()
     }
 
     fun saveCsvImport() {
         if (_csvImport.value.categoryNameDraft != null ||
+            _csvImport.value.acceptAllDraft != null ||
+            _csvImport.value.sameShopCategoryDraft != null ||
             _csvImport.value.isApplyingCategoryNames
         ) {
             return
@@ -554,6 +738,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 } else {
                     csvExistingTransactions = emptyList()
+                    csvExistingReferences = emptySet()
                     _csvImport.value = CsvImportState()
                     _message.value = "Imported ${result.insertedCount} transaction(s)."
                 }
@@ -746,26 +931,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Drafts suggestions for included CSV rows; it never calls the save repository. */
-    fun suggestCsvCategories() {
+    fun suggestCsvCategories(automatic: Boolean = false) {
         val model = _modelState.value
         val review = _csvImport.value
         if (review.isSuggesting || review.isSaving || review.isApplyingCategoryNames ||
-            review.categoryNameDraft != null || model.isBusy
+            review.categoryNameDraft != null || review.acceptAllDraft != null ||
+            review.sameShopCategoryDraft != null || model.isBusy
         ) {
             return
         }
         val modelAvailable = model.isReady
-        val rows = review.rows.filter { it.included }
+        val rows = review.rows.filter { it.included && !it.unreadable }
         if (rows.isEmpty()) {
-            _csvImport.update {
-                it.copy(suggestionError = "Select at least one row to suggest categories.")
-            }
-            return
-        }
-        val categories = categoryChoices()
-        if (categories.isEmpty()) {
-            _csvImport.update {
-                it.copy(suggestionError = "Add an existing category on Budgets first.")
+            if (!automatic) {
+                _csvImport.update {
+                    it.copy(suggestionError = "Select at least one row to suggest categories.")
+                }
             }
             return
         }
@@ -774,7 +955,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 isSuggesting = true,
                 suggestionError = null,
-                suggestionMessage = null,
+                suggestionMessage = if (automatic) review.suggestionMessage else null,
+                acceptAllDraft = null,
                 categoryNameDraft = null,
                 categoryNameError = null,
                 categoryNameMessage = null
@@ -783,24 +965,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         launchModelOperation {
             try {
-                val currentCategories = categoryDao.observeAll().first().map {
+                val currentCategoryEntities = categoryDao.getAll()
+                val currentCategories = currentCategoryEntities.map {
                     CategoryChoice(it.id, it.name)
                 }
-                if (currentCategories.isEmpty()) {
-                    throw CategorySuggestionException("No categories are available")
+                val categoryNames = currentCategoryEntities.associate { it.id to it.name }
+                val reviewHistory = CsvCategoryRules.confirmedHistory(review.rows).map {
+                    it.copy(categoryName = categoryNames[it.categoryId] ?: it.categoryName)
                 }
-                val savedHistory = transactionDao.observeAll().first().map {
-                    CategoryHistory(it.description, it.categoryId)
+                // A new review correction supersedes an older saved correction for
+                // the same shop instead of producing conflicting history.
+                val reviewShopKeys = reviewHistory.mapNotNull {
+                    ShopNameMatcher.key(it.description)
+                }.toSet()
+                val savedHistory = transactionDao.observeAll().first().filter {
+                    it.categoryConfirmed
+                }.map {
+                    CategoryHistory(
+                        description = it.description,
+                        categoryId = it.categoryId,
+                        categoryName = categoryNames[it.categoryId]
+                    )
+                } + csvImportRepository.correctionHistory().filter {
+                    ShopNameMatcher.key(it.description) !in reviewShopKeys
                 }
-                // Pending AI proposals have no confirmed categoryId and never enter history.
-                val reviewHistory = CsvCategoryRules.confirmedHistory(review.rows)
                 val result = inferCategories(
                     rows,
                     currentCategories,
                     savedHistory + reviewHistory,
-                    modelAvailable = modelAvailable
+                    modelAvailable = modelAvailable && currentCategories.isNotEmpty()
                 )
                 currentCoroutineContext().ensureActive()
+                val missingDraft = missingCategoryDraft(result, currentCategories)
+                val initialMessage = review.suggestionMessage
                 _csvImport.update { current ->
                     val updatedRows = CategorySuggestionRules.applySuggestions(
                         current.rows,
@@ -809,8 +1006,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val summary = CsvSuggestionSummary.from(updatedRows, result)
                     current.copy(
                         rows = updatedRows,
+                        sameShopCategoryDraft = null,
+                        acceptAllDraft = null,
                         isSuggesting = false,
-                        categoryNameDraft = null,
+                        categoryNameDraft = missingDraft,
                         categoryNameError = null,
                         categoryNameMessage = null,
                         suggestionError = if (summary.noConfidentCategory) {
@@ -818,7 +1017,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             null
                         },
-                        suggestionMessage = summary.message
+                        suggestionMessage = if (automatic && !initialMessage.isNullOrBlank()) {
+                            "$initialMessage ${summary.message}"
+                        } else {
+                            summary.message
+                        }
                     )
                 }
                 finishInference()
@@ -855,6 +1058,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Groups deterministic missing-name evidence into the existing review draft. */
+    private fun missingCategoryDraft(
+        result: CategorySuggestionResult,
+        categories: List<CategoryChoice>
+    ): CategoryNameDraft? {
+        val missing = result.suggestions.filter { it.requestedCategoryName != null }
+        if (missing.isEmpty()) return null
+        val proposals = mutableListOf<CategoryNameProposal>()
+        val sources = mutableMapOf<Int, CategorySuggestionOrigin>()
+        for (suggestion in missing) {
+            val rawName = suggestion.requestedCategoryName ?: continue
+            val name = CategoryNameRules.canonicalName(rawName, categories) ?: return null
+            val matches = proposals.filter { CategoryNameRules.equivalent(it.name, name) }
+            if (matches.size > 1) return null
+            val existing = matches.singleOrNull()
+            if (existing != null) {
+                val index = proposals.indexOf(existing)
+                proposals[index] = existing.copy(
+                    name = name,
+                    rowNumbers = existing.rowNumbers + suggestion.rowNumber
+                )
+            } else {
+                proposals += CategoryNameProposal(
+                    id = "missing-${proposals.size + 1}",
+                    name = name,
+                    rowNumbers = setOf(suggestion.rowNumber)
+                )
+            }
+            sources[suggestion.rowNumber] = CategorySuggestionOrigin.RULE
+        }
+        return CategoryNameDraft(proposals.toList(), sources.toMap())
+    }
+
     /** Builds a reviewable name draft; it does not apply suggestions to review rows. */
     fun suggestCategoryNames() {
         val model = _modelState.value
@@ -865,7 +1101,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val rows = review.rows.filter {
-            it.included && it.categoryId == null && !it.isAiCheck
+            it.included && !it.unreadable && it.categoryId == null &&
+                !it.isPendingProposal && !it.aiCheck
         }
         if (rows.isEmpty()) {
             _csvImport.update {
@@ -895,10 +1132,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val currentCategories = categoryDao.observeAll().first().map {
                     CategoryChoice(it.id, it.name)
                 }
-                val savedHistory = transactionDao.observeAll().first().map {
-                    CategoryHistory(it.description, it.categoryId)
+                val categoryNames = currentCategories.associate { it.id to it.name }
+                val savedHistory = transactionDao.observeAll().first().filter {
+                    it.categoryConfirmed
+                }.map {
+                    CategoryHistory(it.description, it.categoryId, categoryNames[it.categoryId])
+                } + csvImportRepository.correctionHistory()
+                val reviewHistory = CsvCategoryRules.confirmedHistory(review.rows).map {
+                    it.copy(categoryName = categoryNames[it.categoryId] ?: it.categoryName)
                 }
-                val reviewHistory = CsvCategoryRules.confirmedHistory(review.rows)
                 val result = categoryNameInference.run(
                     rows = rows,
                     categories = currentCategories,
@@ -1046,7 +1288,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             append(" Existing categories were reused; no duplicate names were created.")
                         }
                         if (result.aiCheckRowCount > 0) {
-                            append(" ${result.aiCheckRowCount} AI - check row(s) still need Accept or edit.")
+                            append(" ${result.aiCheckRowCount} proposed row(s) still need Accept or edit.")
                         }
                         if (result.unsureRowCount > 0) {
                             append(" ${result.unsureRowCount} row(s) remain Unsure.")
@@ -1056,6 +1298,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _csvImport.update {
                         it.copy(
                             rows = result.rows,
+                            sameShopCategoryDraft = null,
+                            acceptAllDraft = null,
                             categoryNameDraft = null,
                             isApplyingCategoryNames = false,
                             categoryNameError = null,
@@ -1117,9 +1361,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (currentCategories.isEmpty()) {
                     throw CategorySuggestionException("No categories are available")
                 }
-                val history = transactionDao.observeAll().first().map {
-                    CategoryHistory(it.description, it.categoryId)
-                }
+                val categoryNames = currentCategories.associate { it.id to it.name }
+                val history = transactionDao.observeAll().first().filter {
+                    it.categoryConfirmed
+                }.map {
+                    CategoryHistory(it.description, it.categoryId, categoryNames[it.categoryId])
+                } + csvImportRepository.correctionHistory()
                 val result = inferCategories(listOf(row), currentCategories, history)
                 currentCoroutineContext().ensureActive()
                 val suggestion = result.suggestions.singleOrNull()

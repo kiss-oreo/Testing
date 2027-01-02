@@ -86,6 +86,26 @@ class CsvImportRepositoryTest {
     }
 
     @Test
+    fun `save keeps PhonePe references in the source note not description`() {
+        val categoryId = category("Fake shopping")
+        val imported = row(2, categoryId, "Paid to Fake Shop").copy(
+            sourceNote = "Imported from PhonePe PDF",
+            transactionId = "T000123",
+            reference = "FAKE-UTR-123456"
+        )
+
+        val result = runBlocking { repository.save(listOf(imported)) }
+
+        assertNull(result.error)
+        val saved = runBlocking { database.transactionDao().observeAll().first() }.single()
+        assertEquals("Paid to Fake Shop", saved.description)
+        assertEquals(
+            "Imported from PhonePe PDF | Transaction ID: T000123 | UTR: FAKE-UTR-123456",
+            saved.note
+        )
+    }
+
+    @Test
     fun `save blocks a selected row without category and identifies it`() {
         val categoryId = category("Fake existing")
         val rows = listOf(

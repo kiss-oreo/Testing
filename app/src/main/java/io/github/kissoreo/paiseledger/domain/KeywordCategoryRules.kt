@@ -59,11 +59,21 @@ object KeywordCategoryRules {
             "Transport"
         ),
         KeywordCategoryRule("fuel", listOf("fuel", "petrol"), "Fuel"),
+        KeywordCategoryRule(
+            "bank-charges",
+            listOf(
+                "SMS CHARGES", "sms charge", "bank fee", "bank fees",
+                "bank charge", "bank charges", "service charge", "service charges"
+            ),
+            "Bank Charges",
+            requiredKind = TransactionKind.EXPENSE
+        ),
         KeywordCategoryRule("shopping", listOf("shopping"), "Shopping")
     )
 
     /** Exact pre-stage-4 defaults, used only to upgrade untouched saved rule text. */
-    val legacyDefaults: List<KeywordCategoryRule> = defaults.mapNotNull { rule ->
+    val legacyDefaults: List<KeywordCategoryRule> = defaults.filter { it.id != "bank-charges" }
+        .mapNotNull { rule ->
         when (rule.id) {
             "fuel" -> null
             "salary" -> rule.copy(requiredKind = null)

@@ -18,7 +18,8 @@ object CategoryNameSuggestionRules {
     }
 
     fun prompt(row: CsvReviewRow, knownNames: List<String>): String {
-        val description = row.transaction.description
+        require(!row.unreadable) { "Unreadable rows must be reviewed before AI use" }
+        val description = StatementReferenceRules.categoryNarration(row.transaction.description)
             .replace('\r', ' ')
             .replace('\n', ' ')
             .trim()

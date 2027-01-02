@@ -40,7 +40,12 @@ object CsvReviewRules {
                 kind = kind,
                 description = cleanDescription,
                 occurredOn = occurredOn
-            )
+            ),
+            // A reviewed edit is the only way an unreadable PDF fragment becomes valid.
+            unreadable = false,
+            reviewAmountText = null,
+            reviewDateText = null,
+            warning = if (row.unreadable) null else row.warning
         )
     }
 
@@ -48,7 +53,8 @@ object CsvReviewRules {
     fun invalidRows(rows: List<CsvReviewRow>): List<Int> = rows
         .filter { row ->
             row.included &&
-                (row.transaction.amountPaise <= 0L || row.transaction.description.isBlank())
+                (row.unreadable || row.transaction.amountPaise <= 0L ||
+                    row.transaction.description.isBlank())
         }
         .map { it.rowNumber }
 }

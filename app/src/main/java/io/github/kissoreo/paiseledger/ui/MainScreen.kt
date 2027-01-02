@@ -71,6 +71,7 @@ fun MainScreen(
     keywordRules: List<KeywordCategoryRule>,
     message: String?,
     onPickCsv: () -> Unit,
+    onPickPdf: () -> Unit,
     onPickModel: () -> Unit
 ) {
     var tabIndex by remember { mutableStateOf(0) }
@@ -103,7 +104,7 @@ fun MainScreen(
         "Txns" to Icons.Filled.List,
         "Budgets" to Icons.Filled.AccountBalanceWallet,
         "AI" to Icons.Filled.Psychology,
-        "CSV" to Icons.Filled.UploadFile
+        "Import" to Icons.Filled.UploadFile
     )
 
     Scaffold(
@@ -191,6 +192,7 @@ fun MainScreen(
                     categories = state.categories,
                     modelReady = modelState.isReady,
                     onPickFile = onPickCsv,
+                    onPickPdf = onPickPdf,
                     onSuggestCategories = viewModel::suggestCsvCategories,
                     onSuggestCategoryNames = viewModel::suggestCategoryNames,
                     onUpdateCategoryName = viewModel::updateCategoryName,
@@ -204,7 +206,12 @@ fun MainScreen(
                     onRemove = viewModel::removeCsvRow,
                     onCategorySelected = viewModel::setCsvRowCategory,
                     onAcceptAi = viewModel::acceptCsvAiSuggestion,
+                    onAcceptAll = viewModel::prepareCsvAcceptAll,
+                    onConfirmAcceptAll = viewModel::confirmCsvAcceptAll,
+                    onCancelAcceptAll = viewModel::cancelCsvAcceptAll,
                     onApplyCategoryToSelected = viewModel::applyCsvCategoryToSelected,
+                    onApplyCategoryToSameShop = viewModel::applyCsvCategoryToSameShop,
+                    onCancelSameShopCategory = viewModel::cancelCsvSameShopCategory,
                     onAddCategory = viewModel::addCategoryFromImport,
                     onSave = viewModel::saveCsvImport,
                     onClear = viewModel::clearCsvImport

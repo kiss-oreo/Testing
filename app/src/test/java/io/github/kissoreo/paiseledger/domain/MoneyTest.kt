@@ -28,12 +28,15 @@ class MoneyTest {
         assertEquals(123_456L, InrMoney.parse("1234.56"))
         assertEquals(123_456L, InrMoney.parse("1,234.56"))
         assertEquals(1L, InrMoney.parse("0.01"))
+        assertEquals(0L, InrMoney.parse(".00"))
+        assertEquals(50L, InrMoney.parse(".5"))
         assertEquals(-1_234L, InrMoney.parse("-12.34"))
     }
 
     @Test
     fun `rejects malformed amounts`() {
         assertThrows(IllegalArgumentException::class.java) { InrMoney.parse("") }
+        assertThrows(IllegalArgumentException::class.java) { InrMoney.parse(".") }
         assertThrows(IllegalArgumentException::class.java) { InrMoney.parse("12,34") }
         assertThrows(IllegalArgumentException::class.java) { InrMoney.parse("1.234") }
         assertThrows(IllegalArgumentException::class.java) { InrMoney.parse("one rupee") }

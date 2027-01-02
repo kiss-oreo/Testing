@@ -64,12 +64,18 @@ object InrMoney {
         require(parts.size <= 2) { "Too many decimal separators" }
         val integerPart = parts[0]
         val fractionPart = parts.getOrElse(1) { "" }
-        require(groupedInteger.matches(integerPart)) { "Invalid rupee amount" }
+        // Bank statements sometimes print an opening balance as `.00` rather
+        // than `0.00`. A decimal fraction still makes that form unambiguous.
+        val leadingDecimal = integerPart.isEmpty() && parts.size == 2 && fractionPart.isNotEmpty()
+        require(integerPart.isNotEmpty() || leadingDecimal) { "Invalid rupee amount" }
+        require(integerPart.isEmpty() || groupedInteger.matches(integerPart)) {
+            "Invalid rupee amount"
+        }
         require(fractionPart.length <= 2 && fractionPart.all { it.isDigit() }) {
             "Amount must have at most two decimal places"
         }
 
-        val rupees = integerPart.replace(",", "").toLong()
+        val rupees = if (integerPart.isEmpty()) 0L else integerPart.replace(",", "").toLong()
         val fractionPaise = when (fractionPart.length) {
             0 -> 0L
             1 -> (fractionPart[0].digitToInt() * 10).toLong()

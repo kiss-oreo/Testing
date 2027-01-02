@@ -1,7 +1,6 @@
 package io.github.kissoreo.paiseledger.domain
 
 import java.time.LocalDate
-import java.util.Locale
 
 data class CsvTransaction(
     val amountPaise: Long,
@@ -26,6 +25,29 @@ data class AiCategoryProposal(val categoryId: Long) {
     }
 }
 
+/** One row in the explicit Accept all confirmation list. */
+data class CategoryProposalAcceptance(
+    val rowNumber: Int,
+    val categoryId: Long,
+    val reason: CategoryMatchReason,
+    val shopName: String
+) {
+    init {
+        require(rowNumber > 0) { "Row number must be positive" }
+        require(categoryId > 0L) { "Category ID must be positive" }
+        require(shopName.isNotBlank()) { "Shop name is required" }
+    }
+}
+
+data class CategoryAcceptAllDraft(val proposals: List<CategoryProposalAcceptance>) {
+    init {
+        require(proposals.isNotEmpty()) { "Accept all needs at least one proposal" }
+        require(proposals.map { it.rowNumber }.distinct().size == proposals.size) {
+            "Accept all rows must be unique"
+        }
+    }
+}
+
 data class CsvReviewRow(
     val rowNumber: Int,
     val transaction: CsvTransaction,
@@ -33,8 +55,25 @@ data class CsvReviewRow(
     val duplicate: Boolean = false,
     val included: Boolean = true,
     val aiProposal: AiCategoryProposal? = null,
-    /** Marks an AI result, including AI Unsure, without confirming a category. */
-    val aiCheck: Boolean = false
+    /** Marks an unconfirmed AI result, including AI Unsure. */
+    val aiCheck: Boolean = false,
+    /** Evidence shown beside the row; accepted guesses retain their original reason. */
+    val matchReason: CategoryMatchReason? = null,
+    /** True only for an explicit manual choice or an accepted guess. */
+    val learnCategory: Boolean = categoryId != null && aiProposal == null && !aiCheck,
+    /**
+     * PDF rows can have unreadable fields. The transaction is a non-financial
+     * placeholder in that case; display* uses the extracted fragments instead.
+     * Such rows are never actionable until a reviewed edit validates them.
+     */
+    val unreadable: Boolean = false,
+    val warning: String? = null,
+    /** UTR/reference used by duplicate detection; transactionId is kept separately. */
+    val reference: String? = null,
+    val sourceNote: String? = null,
+    val reviewAmountText: String? = null,
+    val reviewDateText: String? = null,
+    val transactionId: String? = null
 ) {
     init {
         require(categoryId == null || aiProposal == null) {
@@ -47,7 +86,72 @@ data class CsvReviewRow(
 
     /** True for every AI result; a null proposal means the AI result was Unsure. */
     val isAiCheck: Boolean
-        get() = aiCheck || aiProposal != null
+        get() = aiCheck || (matchReason == null && aiProposal != null)
+
+    /** Similar and AI guesses are both unconfirmed and must not be saved. */
+    val isPendingProposal: Boolean
+        get() = aiProposal != null
+
+    val isUnreadable: Boolean
+        get() = unreadable
+
+    val displayAmountText: String
+        get() = reviewAmountText ?: InrMoney.format(transaction.amountPaise)
+
+    val displayDateText: String
+        get() = reviewDateText ?: LedgerDates.format(transaction.occurredOn)
+
+    companion object {
+        /** A placeholder is never a transaction and can never reach a save/AI path. */
+        fun unreadable(
+            rowNumber: Int,
+            description: String,
+            amountText: String = "",
+            dateText: String = "",
+            kind: TransactionKind = TransactionKind.EXPENSE,
+            warning: String? = null,
+            reference: String? = null,
+            sourceNote: String? = null,
+            transactionId: String? = null
+        ): CsvReviewRow {
+            val safeDescription = description.trim().ifEmpty { "Unreadable statement row" }
+            return CsvReviewRow(
+                rowNumber = rowNumber,
+                transaction = CsvTransaction(
+                    amountPaise = 0L,
+                    currency = INR,
+                    kind = kind,
+                    description = safeDescription,
+                    // This sentinel is hidden by displayDateText and is never saved.
+                    occurredOn = LocalDate.of(1970, 1, 1)
+                ),
+                included = false,
+                unreadable = true,
+                warning = warning,
+                reference = reference,
+                transactionId = transactionId,
+                sourceNote = sourceNote,
+                reviewAmountText = amountText,
+                reviewDateText = dateText
+            )
+        }
+    }
+}
+
+/** A confirmation request for other included rows with the same shop name. */
+data class SameShopCategoryDraft(
+    val sourceRowNumber: Int,
+    val categoryId: Long,
+    val shopName: String,
+    val shopKey: String,
+    val rowNumbers: List<Int>
+) {
+    init {
+        require(categoryId > 0) { "Category ID must be positive" }
+        require(shopKey.isNotBlank()) { "Shop key is required" }
+        require(rowNumbers.isNotEmpty()) { "At least one other row is required" }
+        require(sourceRowNumber !in rowNumbers) { "The source row is not an apply target" }
+    }
 }
 
 data class CsvImportState(
@@ -62,54 +166,22 @@ data class CsvImportState(
     val categoryNameDraft: CategoryNameDraft? = null,
     val isApplyingCategoryNames: Boolean = false,
     val categoryNameError: String? = null,
-    val categoryNameMessage: String? = null
+    val categoryNameMessage: String? = null,
+    /** Counts from the complete source, including every PDF page. */
+    val rowsFound: Int? = null,
+    val rowsRead: Int? = null,
+    val rowsUnreadable: Int? = null,
+    val balanceCheckMessage: String? = null,
+    val sameShopCategoryDraft: SameShopCategoryDraft? = null,
+    /** Explicit row list shown before accepting every pending guess. */
+    val acceptAllDraft: CategoryAcceptAllDraft? = null
 ) {
     /** State-only cancellation; the caller does not invoke a repository or save API. */
     fun cancelCategoryNameDraft(): CsvImportState = copy(
         isSuggesting = false,
+        acceptAllDraft = null,
         categoryNameDraft = null,
         categoryNameError = null,
         categoryNameMessage = null
-    )
-}
-
-/** Flags possible duplicates without deleting or changing any transaction. */
-object CsvDuplicates {
-    private data class Key(
-        val occurredOn: LocalDate,
-        val amountPaise: Long,
-        val kind: TransactionKind,
-        val description: String
-    )
-
-    fun mark(
-        rows: List<CsvReviewRow>,
-        existing: List<CsvTransaction>
-    ): List<CsvReviewRow> {
-        val existingKeys = existing.map(::key).toSet()
-        val seen = mutableSetOf<Key>()
-        return rows.map { row ->
-            val rowKey = key(row.transaction)
-            val duplicate = rowKey in existingKeys || !seen.add(rowKey)
-            row.copy(duplicate = duplicate, included = !duplicate)
-        }
-    }
-
-    /** Rechecks warnings after an edit while preserving the reviewed inclusion choice. */
-    fun recheck(
-        rows: List<CsvReviewRow>,
-        existing: List<CsvTransaction>
-    ): List<CsvReviewRow> {
-        val marked = mark(rows, existing)
-        return rows.mapIndexed { index, row -> row.copy(duplicate = marked[index].duplicate) }
-    }
-
-    private fun key(transaction: CsvTransaction): Key = Key(
-        occurredOn = transaction.occurredOn,
-        amountPaise = transaction.amountPaise,
-        kind = transaction.kind,
-        description = transaction.description.trim()
-            .replace(Regex("\\s+"), " ")
-            .lowercase(Locale.ROOT)
     )
 }

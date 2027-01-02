@@ -218,6 +218,41 @@ class CategorySuggestionSafetyTest {
     }
 
     @Test
+    fun `agreed Bills for an unsupported shop payment becomes Unsure`() = runTest {
+        val inference = CategorySuggestionInference { _, _ -> "Bills" }
+        val original = row(1, "Paid to Fake Shop")
+
+        val result = inference.run(listOf(original), categories)
+        val proposed = CategorySuggestionRules.applySuggestions(
+            listOf(original),
+            result.suggestions
+        )
+
+        assertEquals(listOf(1), result.needsAiRowNumbers)
+        assertTrue(result.suggestions.single().unsure)
+        assertEquals(CategorySuggestionOrigin.AI, result.suggestions.single().origin)
+        assertTrue(result.failedRowNumbers.isEmpty())
+        assertNull(proposed.single().aiProposal)
+        assertTrue(proposed.single().isAiCheck)
+        assertEquals(listOf(1), CsvCategoryRules.missingCategoryRows(proposed))
+    }
+
+    @Test
+    fun `shop narration with an applicable rule keeps deterministic support`() = runTest {
+        var calls = 0
+        val inference = CategorySuggestionInference { _, _ ->
+            calls++
+            "Food"
+        }
+
+        val result = inference.run(listOf(row(1, "Paid to Airtel")), categories)
+
+        assertEquals(0, calls)
+        assertEquals(11L, result.suggestions.single().categoryId)
+        assertEquals(CategorySuggestionOrigin.RULE, result.suggestions.single().origin)
+    }
+
+    @Test
     fun `agreed AI result is AI check and needs one confirmation before history or save`() = runTest {
         val inference = CategorySuggestionInference { _, _ -> "Food" }
         val original = row(1, "Unknown narration")

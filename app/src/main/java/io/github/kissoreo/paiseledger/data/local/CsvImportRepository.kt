@@ -2,6 +2,7 @@ package io.github.kissoreo.paiseledger.data.local
 
 import androidx.room.withTransaction
 import io.github.kissoreo.paiseledger.domain.CategoryChoice
+import io.github.kissoreo.paiseledger.domain.CategoryHistory
 import io.github.kissoreo.paiseledger.domain.CategoryNameApplyResult
 import io.github.kissoreo.paiseledger.domain.CategoryNameConfirmationRules
 import io.github.kissoreo.paiseledger.domain.CategoryNameDraft
@@ -11,6 +12,7 @@ import io.github.kissoreo.paiseledger.domain.CsvCategoryRules
 import io.github.kissoreo.paiseledger.domain.CsvReviewRow
 import io.github.kissoreo.paiseledger.domain.CsvReviewRules
 import io.github.kissoreo.paiseledger.domain.INR
+import io.github.kissoreo.paiseledger.domain.ShopNameMatcher
 import kotlinx.coroutines.CancellationException
 
 data class CsvImportSaveResult(
@@ -18,10 +20,21 @@ data class CsvImportSaveResult(
     val error: String? = null
 )
 
-/** Persists only explicitly categorized, reviewed CSV rows. */
+/** Persists only explicitly categorized, reviewed statement rows. */
 class CsvImportRepository(private val database: AppDatabase) {
     private val transactionDao = database.transactionDao()
     private val categoryDao = database.categoryDao()
+    private val shopCorrectionDao = database.shopCorrectionDao()
+
+    /** Persistent manual corrections, with the category name retained for creation offers. */
+    suspend fun correctionHistory(): List<CategoryHistory> = shopCorrectionDao.getAll().map {
+        CategoryHistory(
+            description = it.shopName,
+            categoryId = it.categoryId,
+            categoryName = it.categoryName,
+            isCorrection = true
+        )
+    }
 
     /** Adding a category does not touch the in-memory review list. */
     suspend fun addCategory(name: String): Long? {
@@ -89,13 +102,13 @@ class CsvImportRepository(private val database: AppDatabase) {
         val invalid = CsvReviewRules.invalidRows(rows)
         if (invalid.isNotEmpty()) {
             return CsvImportSaveResult(
-                error = "Enter a positive amount and description for row(s): ${invalid.joinToString()}"
+                error = "Enter a valid amount, date, and description for row(s): ${invalid.joinToString()}"
             )
         }
         val awaitingAi = CsvCategoryRules.aiConfirmationRows(rows)
         if (awaitingAi.isNotEmpty()) {
             return CsvImportSaveResult(
-                error = "Accept or edit AI - check for row(s): ${awaitingAi.joinToString()}"
+                error = "Accept or edit pending suggestion (similar or AI - check) for row(s): ${awaitingAi.joinToString()}"
             )
         }
         val missing = CsvCategoryRules.missingCategoryRows(rows)
@@ -114,7 +127,18 @@ class CsvImportRepository(private val database: AppDatabase) {
                     error = "Category no longer exists for row(s): ${invalid.joinToString()}"
                 )
             } else {
+                rememberCorrections(
+                    selected,
+                    categoryDao.getAll().associate { it.id to it }
+                )
                 selected.forEach { row ->
+                    val referenceNotes = listOfNotNull(
+                        row.transactionId?.let { "Transaction ID: $it" },
+                        row.reference?.let { "UTR: $it" }
+                    )
+                    val source = row.sourceNote ?: "Imported from CSV"
+                    val sourceNote = (listOf(source) + referenceNotes)
+                        .joinToString(" | ")
                     transactionDao.insert(
                         TransactionEntity(
                             amountPaise = row.transaction.amountPaise,
@@ -123,12 +147,37 @@ class CsvImportRepository(private val database: AppDatabase) {
                             categoryId = requireNotNull(row.categoryId),
                             description = row.transaction.description,
                             occurredOn = row.transaction.occurredOn,
-                            note = "Imported from CSV"
+                            note = sourceNote,
+                            categoryConfirmed = row.learnCategory
                         )
                     )
                 }
                 CsvImportSaveResult(insertedCount = selected.size)
             }
+        }
+    }
+
+    private suspend fun rememberCorrections(
+        rows: List<CsvReviewRow>,
+        categories: Map<Long, CategoryEntity>
+    ) {
+        rows.filter { row ->
+            row.included && !row.unreadable && row.learnCategory &&
+                row.categoryId != null && !row.isPendingProposal && !row.aiCheck
+        }.forEach { row ->
+            val categoryId = requireNotNull(row.categoryId)
+            val category = categories[categoryId] ?: return@forEach
+            val shopKey = ShopNameMatcher.key(row.transaction.description) ?: return@forEach
+            val shopName = ShopNameMatcher.displayName(row.transaction.description)
+                ?: row.transaction.description
+            shopCorrectionDao.upsert(
+                ShopCategoryCorrectionEntity(
+                    shopKey = shopKey,
+                    categoryId = categoryId,
+                    categoryName = category.name,
+                    shopName = shopName
+                )
+            )
         }
     }
 }
